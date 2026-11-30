@@ -1,13 +1,11 @@
 {
-  "id": "2026-11-25-k32-pr95-ice15-iboffset",
+  "id": "2026-12-01-sed1-restart-locallive",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-11-25T15:58:05+08:00",
-  "expires": "2026-11-25T23:58:00+08:00",
-  "note": "PR #95：冰桶15 驗收通過移除故障標示（index.html、ems_calc.py）＋指令信箱加入冰桶液位校正 iboffset（sched_cmd.ps1）；Cliff 2026-11-25 15:58「執行」",
+  "approved_at": "2026-12-01T07:16:26+08:00",
+  "expires": "2026-12-01T15:16:00+08:00",
+  "note": "重啟本機能管網頁（重裝 tools/ems_calc.py，內容不變 c967d8e）；Cliff 2026-12-01 07:16「請幫我執行」",
   "sha": "c967d8ed1ecc06ba15c00203e00aed18f36b9b80",
   "files": [
-    { "pc": "ac", "file": "tools/sched_cmd.ps1" },
-    { "pc": "bms", "file": "index.html" },
     { "pc": "bms", "file": "tools/ems_calc.py" }
   ]
 }
