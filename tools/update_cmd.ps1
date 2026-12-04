@@ -10,6 +10,7 @@
 #   3) 要有 id（只做一次）、過期時間（核准後 24 小時內）。
 #   4) 下載後先檢查語法（.ps1 用 PowerShell 解析、.py 用 python 編譯），不過就不換。
 #   5) 舊檔先備份到 C:\BMS_Export\backup\，換完需要時重啟對應排程（schtasks /End 再 /Run）。
+# 2026-12-04 加看門狗：監控電腦 8088 連續約 10 分鐘沒回應就自動重啟 CTIC_Local_Live（見 Invoke-Watchdog）。
 # 停用：在 C:\BMS_Export 放 update_cmd_off.txt。結果：update_cmd_result.json（監控電腦 line_push 讀到後推 LINE）。
 param([Parameter(Mandatory = $true)][ValidateSet('ac', 'bms')][string]$PC, [string]$File)
 $ErrorActionPreference = 'Stop'
@@ -74,11 +75,77 @@ function Syntax-Ok($path) {
   return $false
 }
 
+# 重啟一個排程：/End → 關掉殘留舊程式 → /Run →（CTIC_Local_Live）實際連本機網站確認。回傳 @{ ok; lines }
+function Restart-Task($t) {
+  $lines = @(); $ok = $true
+  schtasks /End /TN $t 2>&1 | Out-Null; Start-Sleep -Seconds 3
+  # 2026-11-13：schtasks /End 有時沒把舊程式關乾淨（舊 pythonw 還佔著 8088），新程式看似啟動、網站卻連不上。
+  # 所以 /End 之後，再把命令列含這支主程式的殘留行程確實關掉，才 /Run。
+  $main = $TASK_MAIN[$t]
+  if ($main) {
+    $left = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and "$($_.CommandLine)" -like "*$main*" })
+    foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
+    if ($left.Count) { $lines += "$t：關掉殘留的舊程式 $($left.Count) 個"; Start-Sleep -Seconds 2 }
+  }
+  $o = schtasks /Run /TN $t 2>&1
+  if ($LASTEXITCODE -eq 0) { $lines += "已重啟排程 $t" } else { $lines += "重啟 $t 失敗：$o ⚠️"; $ok = $false }
+  if ($t -eq 'CTIC_Local_Live') {
+    # 重啟後實際連一次本機網站，確認真的有回應
+    $up = $false
+    for ($i = 0; $i -lt 12 -and -not $up; $i++) { Start-Sleep -Seconds 5; $up = (Site-Up) }
+    $lines += $(if ($up) { "網站 localhost:8088 有回應 ✅" } else { "網站 localhost:8088 重啟後 60 秒仍沒回應 ⚠️ 請手動 schtasks /End、/Run CTIC_Local_Live" })
+    if (-not $up) { $ok = $false }
+  }
+  return @{ ok = $ok; lines = $lines }
+}
+function Site-Up { try { $null = Invoke-WebRequest -Uri 'http://localhost:8088/api/live' -UseBasicParsing -TimeoutSec 10; return $true } catch { return $false } }
+
+# ---- 8088 看門狗（2026-12-04 Cliff：「我需要他會自動重啟」）----
+# 只在監控電腦。每次排程（5 分鐘）連一次 localhost:8088/api/live；連續 2 次沒回應（約 10 分鐘）就自動重啟 CTIC_Local_Live。
+# 保護：重啟後 20 分鐘內不再重啟；同一天最多自動重啟 4 次（超過就只回報、等人處理）。
+# 停用看門狗（不影響更新信箱）：在 C:\BMS_Export 放 watchdog_off.txt。狀態檔 watchdog_state.json。
+function Invoke-Watchdog {
+  if (Test-Path (Join-Path $Out 'watchdog_off.txt')) { return }
+  $sf = Join-Path $Out 'watchdog_state.json'
+  $st = $null; try { if (Test-Path $sf) { $st = Get-Content $sf -Raw -Encoding utf8 | ConvertFrom-Json } } catch { }
+  $today = (Get-Date).ToString('yyyy-MM-dd')
+  $fails = 0; $last = ''; $day = $today; $count = 0; $warned = ''
+  if ($st) { $fails = [int]$st.fails; $last = "$($st.last_restart)"; $day = "$($st.day)"; $count = [int]$st.count; $warned = "$($st.warned)" }
+  if ($day -ne $today) { $day = $today; $count = 0 }
+  if (Site-Up) { $fails = 0 }
+  else {
+    $fails++
+    Log "watchdog: localhost:8088 沒回應（連續 $fails 次）"
+    $recent = $false
+    if ($last) { try { $recent = (((Get-Date) - [datetime]::Parse($last, $inv)).TotalMinutes -lt 20) } catch { } }
+    if ($fails -ge 2 -and -not $recent) {
+      $res = [ordered]@{ id = "watchdog-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"; kind = 'update'; pc = 'bms';
+                         time = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); requested_by = '看門狗（自動）';
+                         note = '本機能管網頁 8088 約 10 分鐘沒回應'; status = ''; lines = @() }
+      if ($count -ge 4) {
+        if ($warned -ne $today) {
+          $res.status = 'failed'; $res.lines = @("監控電腦：8088 今天已自動重啟 $count 次仍一直停，不再自動重啟 ⚠️ 請人工檢查")
+          Save-Result $res; $warned = $today
+        }
+      } else {
+        $r = Restart-Task 'CTIC_Local_Live'
+        $count++; $last = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss', $inv); $fails = 0
+        $res.status = $(if ($r.ok) { 'done' } else { 'failed' })
+        $res.lines = @("監控電腦：8088 沒回應，看門狗自動重啟（今天第 $count 次）") + $r.lines
+        Save-Result $res
+      }
+    }
+  }
+  ([ordered]@{ fails = $fails; last_restart = $last; day = $day; count = $count; warned = $warned } | ConvertTo-Json) |
+    Out-File $sf -Encoding utf8
+}
+
 # ---- 讀指令 ----
 if (Test-Path (Join-Path $Out 'update_cmd_off.txt')) { exit 0 }
 $mtx = New-Object System.Threading.Mutex($false, 'Global\CTIC_Update_Cmd')
 if (-not $mtx.WaitOne(0)) { exit 0 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+if ($PC -eq 'bms' -and -not $File) { try { Invoke-Watchdog } catch { Log "watchdog error: $($_.Exception.Message)" } }
 if ($File) { $cmd = Get-Content $File -Raw -Encoding utf8 | ConvertFrom-Json }
 else {
   try { $r = Gh $CmdUrl; $cmd = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($r.content -replace '\s', ''))) | ConvertFrom-Json }
@@ -146,26 +213,8 @@ foreach ($s in $staged) {
 $res.status = 'done'
 foreach ($t in $tasks) {
   if ($File) { $res.lines += "（測試：不重啟 $t）"; continue }
-  schtasks /End /TN $t 2>&1 | Out-Null; Start-Sleep -Seconds 3
-  # 2026-11-13：schtasks /End 有時沒把舊程式關乾淨（舊 pythonw 還佔著 8088），新程式看似啟動、網站卻連不上。
-  # 所以 /End 之後，再把命令列含這支主程式的殘留行程確實關掉，才 /Run。
-  $main = $TASK_MAIN[$t]
-  if ($main) {
-    $left = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and "$($_.CommandLine)" -like "*$main*" })
-    foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
-    if ($left.Count) { $res.lines += "$t：關掉殘留的舊程式 $($left.Count) 個"; Start-Sleep -Seconds 2 }
-  }
-  $o = schtasks /Run /TN $t 2>&1
-  $res.lines += $(if ($LASTEXITCODE -eq 0) { "已重啟排程 $t" } else { "重啟 $t 失敗：$o ⚠️" })
-  if ($t -eq 'CTIC_Local_Live') {
-    # 重啟後實際連一次本機網站，確認真的有回應
-    $up = $false
-    for ($i = 0; $i -lt 12 -and -not $up; $i++) {
-      Start-Sleep -Seconds 5
-      try { $null = Invoke-WebRequest -Uri 'http://localhost:8088/' -UseBasicParsing -TimeoutSec 5; $up = $true } catch { }
-    }
-    $res.lines += $(if ($up) { "網站 localhost:8088 有回應 ✅" } else { "網站 localhost:8088 重啟後 60 秒仍沒回應 ⚠️ 請手動 schtasks /End、/Run CTIC_Local_Live" })
-    if (-not $up) { $res.status = 'failed' }
-  }
+  $r2 = Restart-Task $t
+  $res.lines += $r2.lines
+  if (-not $r2.ok) { $res.status = 'failed' }
 }
 Save-Result $res
