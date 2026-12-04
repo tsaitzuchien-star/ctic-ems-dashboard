@@ -100,12 +100,41 @@ function Restart-Task($t) {
 }
 function Site-Up { try { $null = Invoke-WebRequest -Uri 'http://localhost:8088/api/live' -UseBasicParsing -TimeoutSec 10; return $true } catch { return $false } }
 
+# 2026-12-04 根因：CTIC_Local_Live 用排程器預設「執行超過 72 小時就停止」，每 3 天被無聲關掉一次
+# （12/1 07:21 啟動 → 12/4 07:21 停；11/25 16:01 → 11/28 16:01；log 沒有任何錯誤）。
+# 看門狗第一次跑時把這個上限改成不限（PT0S），只做一次，結果回報 LINE / ems-feed。
+function Fix-TimeLimit {
+  $mark = Join-Path $Out 'watchdog_limit_fixed.txt'
+  if (Test-Path $mark) { return }
+  $res = [ordered]@{ id = "watchdog-limit-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"; kind = 'update'; pc = 'bms';
+                     time = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); requested_by = '看門狗（自動）';
+                     note = 'CTIC_Local_Live 取消 72 小時執行上限'; status = ''; lines = @() }
+  try {
+    $t = Get-ScheduledTask -TaskName 'CTIC_Local_Live' -ErrorAction Stop
+    $old = "$($t.Settings.ExecutionTimeLimit)"
+    if ($old -ne 'PT0S') {
+      $t.Settings.ExecutionTimeLimit = 'PT0S'
+      $null = Set-ScheduledTask -InputObject $t -ErrorAction Stop
+      $now = "$((Get-ScheduledTask -TaskName 'CTIC_Local_Live').Settings.ExecutionTimeLimit)"
+      $res.lines = @("監控電腦：CTIC_Local_Live 執行時間上限 $old → $now（不限），之後不會每 3 天被關掉")
+    } else { $res.lines = @("監控電腦：CTIC_Local_Live 執行時間上限本來就是不限（PT0S）") }
+    $res.status = 'done'
+    "$(Get-Date -f 'yyyy-MM-dd HH:mm:ss') $old" | Out-File $mark -Encoding utf8
+  } catch {
+    $res.status = 'failed'
+    $res.lines = @("監控電腦：改不了 CTIC_Local_Live 的 72 小時上限：$($_.Exception.Message) ⚠️ 看門狗仍會在停掉後約 10 分鐘自動重啟")
+    "$(Get-Date -f 'yyyy-MM-dd HH:mm:ss') failed: $($_.Exception.Message)" | Out-File $mark -Encoding utf8   # 只試一次，不要每 5 分鐘報錯
+  }
+  Save-Result $res
+}
+
 # ---- 8088 看門狗（2026-12-04 Cliff：「我需要他會自動重啟」）----
 # 只在監控電腦。每次排程（5 分鐘）連一次 localhost:8088/api/live；連續 2 次沒回應（約 10 分鐘）就自動重啟 CTIC_Local_Live。
 # 保護：重啟後 20 分鐘內不再重啟；同一天最多自動重啟 4 次（超過就只回報、等人處理）。
 # 停用看門狗（不影響更新信箱）：在 C:\BMS_Export 放 watchdog_off.txt。狀態檔 watchdog_state.json。
 function Invoke-Watchdog {
   if (Test-Path (Join-Path $Out 'watchdog_off.txt')) { return }
+  try { Fix-TimeLimit } catch { Log "watchdog limit fix error: $($_.Exception.Message)" }
   $sf = Join-Path $Out 'watchdog_state.json'
   $st = $null; try { if (Test-Path $sf) { $st = Get-Content $sf -Raw -Encoding utf8 | ConvertFrom-Json } } catch { }
   $today = (Get-Date).ToString('yyyy-MM-dd')
