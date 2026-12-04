@@ -98,7 +98,22 @@ function Restart-Task($t) {
   }
   return @{ ok = $ok; lines = $lines }
 }
-function Site-Up { try { $null = Invoke-WebRequest -Uri 'http://localhost:8088/api/live' -UseBasicParsing -TimeoutSec 10; return $true } catch { return $false } }
+# 網站有回應，而且主迴圈還在跑才算正常。
+# 2026-12-04 補：11/27 14:41 InTouch DDE 斷線時 local_live 主迴圈卡住，/api/live 可能還開著但數字停在舊時間，
+# 磁浮契約保護因此 3.7 天沒有需量可用。所以 ok=true 時再看 time（HH:mm:ss）：超過 3 分鐘沒更新 = 卡住。
+# ok=false（讀不到 InTouch）時主迴圈仍在跑、只是 WindowViewer 沒開，重啟也沒用，所以不算故障。
+function Site-Up {
+  try { $r = Invoke-WebRequest -Uri 'http://localhost:8088/api/live' -UseBasicParsing -TimeoutSec 10 } catch { return $false }
+  try {
+    $j = $r.Content | ConvertFrom-Json
+    if ($j.ok -and "$($j.time)" -match '^\d{2}:\d{2}:\d{2}$') {
+      $age = ((Get-Date) - [datetime]::ParseExact("$((Get-Date).ToString('yyyy-MM-dd')) $($j.time)", 'yyyy-MM-dd HH:mm:ss', $inv)).TotalMinutes
+      if ($age -lt -720) { $age += 1440 }                  # 跨午夜
+      if ($age -gt 3) { return $false }
+    }
+  } catch { }
+  return $true
+}
 
 # 2026-12-04 根因：CTIC_Local_Live 用排程器預設「執行超過 72 小時就停止」，每 3 天被無聲關掉一次
 # （12/1 07:21 啟動 → 12/4 07:21 停；11/25 16:01 → 11/28 16:01；log 沒有任何錯誤）。
@@ -150,7 +165,7 @@ function Invoke-Watchdog {
     if ($fails -ge 2 -and -not $recent) {
       $res = [ordered]@{ id = "watchdog-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"; kind = 'update'; pc = 'bms';
                          time = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); requested_by = '看門狗（自動）';
-                         note = '本機能管網頁 8088 約 10 分鐘沒回應'; status = ''; lines = @() }
+                         note = '本機能管網頁 8088 約 10 分鐘沒回應或數字沒更新'; status = ''; lines = @() }
       if ($count -ge 4) {
         if ($warned -ne $today) {
           $res.status = 'failed'; $res.lines = @("監控電腦：8088 今天已自動重啟 $count 次仍一直停，不再自動重啟 ⚠️ 請人工檢查")
@@ -160,7 +175,7 @@ function Invoke-Watchdog {
         $r = Restart-Task 'CTIC_Local_Live'
         $count++; $last = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss', $inv); $fails = 0
         $res.status = $(if ($r.ok) { 'done' } else { 'failed' })
-        $res.lines = @("監控電腦：8088 沒回應，看門狗自動重啟（今天第 $count 次）") + $r.lines
+        $res.lines = @("監控電腦：8088 沒回應或需量停止更新，看門狗自動重啟（今天第 $count 次）") + $r.lines
         Save-Result $res
       }
     }
