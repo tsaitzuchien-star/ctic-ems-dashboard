@@ -47,6 +47,9 @@
 # 冰桶液位校正值（2026-11-25 起，Cliff 授權）：kind = iboffset，只寫 SGB1DC51_Sys_IB_Limit0<n>_offset（InTouch「Sys儲冰槽_Limit0n 校正值」）。
 #   {"kind":"iboffset","tank":1,"value":-13}     tank 1 = 冰桶 01（Limit01）、2 = 冰桶 15（Limit02）；value 只允許 −20～+20（%）。
 #   寫入前讀現值與液位，寫入後讀回核對，10 秒後再讀液位，結果附「原本多少」，要還原就送 value = 原值。不碰其他點位。
+# 冰水二次泵轉速（2026-12-04 起，Cliff 授權）：kind = schp，只寫 SGB1DC51_SCHP<n>_VFD_AOP（變頻器轉速設定 %）。
+#   {"kind":"schp","pump":1,"pct":35}     pump 只能 1–5；pct 只允許 25–60（%）。不碰泵浦啟停、手動/自動切換、旁通閥。
+#   寫入前讀現值與運轉狀態，寫入 3 秒後讀回核對，結果附「原本多少」，要還原就送 pct = 原值。
 # 停用：在 C:\BMS_Export 放 sched_cmd_off.txt。
 # 結果：C:\BMS_Export\sched_cmd_result.json（監控電腦讀到後推 LINE）與 sched_cmd.log。
 # 測試：powershell -ExecutionPolicy Bypass -File C:\BMS_Export\sched_cmd.ps1 -File 某指令.json -DryRun   （只檢查、不寫）
@@ -75,6 +78,7 @@ $PREFIX = @{ ice = 'BCU_SCHI'; melt = 'BCU_SCHW'; chu2 = 'CHU2_SCH' }
 $NAME = @{ ice = '製冰'; melt = '融冰'; chu2 = '磁浮' }
 $WD = '一二三四五六日'
 $CT_SP_MIN = 20.0; $CT_SP_MAX = 35.0   # 冷卻水塔設定溫度範圍（°C）
+$SCHP_MIN = 25.0; $SCHP_MAX = 60.0     # 冰水二次泵轉速範圍（%）
 $ICE_OK_FROM = '22:00'; $ICE_OK_TO = '07:30'
 $FCU_ALLOW = @{ 'B239' = 'SG_2F31_P25'; 'C303' = 'SG_3F31'; 'B236' = 'SG_2F31_P28' }     # 房號 → InTouch 點位前綴（Cliff 授權的房間才放進來）
 $FCU_UNITS = @{                                                     # 房號 → 可以動的台號（前綴 + '_' + 台號 = 點位）
@@ -250,6 +254,13 @@ function Check-Change($c, $now) {
       return "冷卻水塔 CT$($c.tower) 設定溫度 $($c.sp) 超出 $CT_SP_MIN–$CT_SP_MAX °C" }
     return $null
   }
+  if ("$($c.kind)" -eq 'schp') {
+    if (@('1','2','3','4','5') -notcontains "$($c.pump)") { return "冰水二次泵 $($c.pump) 不對（只能 1–5）" }
+    $v = 0.0
+    if (-not [double]::TryParse("$($c.pct)", [Globalization.NumberStyles]::Float, $inv, [ref]$v) -or $v -lt $SCHP_MIN -or $v -gt $SCHP_MAX) {
+      return "冰水二次泵 SCHP$($c.pump) 轉速 $($c.pct) 超出 $SCHP_MIN–$SCHP_MAX %" }
+    return $null
+  }
   if ("$($c.kind)" -eq 'iboffset') {
     if (@('1','2') -notcontains "$($c.tank)") { return "冰桶 $($c.tank) 不對（只能 1 = 冰桶01、2 = 冰桶15）" }
     $v = 0.0
@@ -311,7 +322,7 @@ function Check-Change($c, $now) {
     if ($null -eq $cs) { return "照明迴路不對（要 all 或 $($LIGHT_CIRCUITS -join ',') 其中幾個）" }
     return $null
   }
-  if (-not $PREFIX.ContainsKey("$($c.kind)")) { return "種類 $($c.kind) 不在白名單（只能 ice / melt / chu2 / fcu / light / maglimit / event / hist / screenshot / ct / allow / iboffset）" }
+  if (-not $PREFIX.ContainsKey("$($c.kind)")) { return "種類 $($c.kind) 不在白名單（只能 ice / melt / chu2 / fcu / light / maglimit / event / hist / screenshot / ct / allow / iboffset / schp）" }
   $d = 0; if (-not [int]::TryParse("$($c.day)", [ref]$d) -or $d -lt 1 -or $d -gt 7) { return "星期 $($c.day) 不對（1–7）" }
   if (-not (Hm-Ok $c.on) -or -not (Hm-Ok $c.off)) { return "時間格式不對（$($c.on)–$($c.off)，要 HH:MM）" }
   if ("$($c.en)" -ne '0' -and "$($c.en)" -ne '1') { return "勾選 en 只能 0 或 1" }
@@ -426,7 +437,7 @@ if (($exp - $apv).TotalHours -gt 24) { $res.status = 'rejected'; $res.lines = @(
 $changes = @($cmd.changes)
 if ($changes.Count -lt 1 -or $changes.Count -gt 21) { $res.status = 'rejected'; $res.lines = @('沒有要改的項目，或一次超過 21 筆'); Save-Result $res; exit 0 }
 $why = @()
-foreach ($c in $changes) { $e = Check-Change $c $now; if ($e) { $why += $(if (@('fcu','light') -contains "$($c.kind)") { "$($c.room) $e" } elseif ("$($c.kind)" -eq 'maglimit') { "磁浮負載上限 $e" } elseif ("$($c.kind)" -eq 'event') { "活動登記 $e" } elseif ("$($c.kind)" -eq 'hist') { "匯出歷史 $e" } elseif ("$($c.kind)" -eq 'screenshot') { "截圖 $e" } elseif ("$($c.kind)" -eq 'ct') { "冷卻水塔 $e" } elseif ("$($c.kind)" -eq 'allow') { "加班名單 $e" } elseif ("$($c.kind)" -eq 'iboffset') { "冰桶液位校正 $e" } else { "$(Day-Label $c.day) $e" }) } }
+foreach ($c in $changes) { $e = Check-Change $c $now; if ($e) { $why += $(if (@('fcu','light') -contains "$($c.kind)") { "$($c.room) $e" } elseif ("$($c.kind)" -eq 'maglimit') { "磁浮負載上限 $e" } elseif ("$($c.kind)" -eq 'event') { "活動登記 $e" } elseif ("$($c.kind)" -eq 'hist') { "匯出歷史 $e" } elseif ("$($c.kind)" -eq 'screenshot') { "截圖 $e" } elseif ("$($c.kind)" -eq 'ct') { "冷卻水塔 $e" } elseif ("$($c.kind)" -eq 'allow') { "加班名單 $e" } elseif ("$($c.kind)" -eq 'iboffset') { "冰桶液位校正 $e" } elseif ("$($c.kind)" -eq 'schp') { "冰水二次泵 $e" } else { "$(Day-Label $c.day) $e" }) } }
 if ($why.Count) { $res.status = 'rejected'; $res.lines = @('整筆指令沒有執行：') + $why; Save-Result $res; exit 0 }
 
 # ---- 寫入（WindowViewer 要開著） ----
@@ -463,6 +474,19 @@ foreach ($c in $changes) {
     if ($null -ne $a -and [double]::TryParse("$($a[0])", [Globalization.NumberStyles]::Float, $inv, [ref]$av) -and [math]::Abs($av - $val) -lt 0.05) {
       $res.lines += "${label}：$bv → $([math]::Round($av, 1).ToString($inv))°C ✅（原本 $bv°C）" }
     else { $allOk = $false; $res.lines += "${label}：寫入 $val°C 後讀回 $(if ($null -ne $a) { $a[0] } else { '讀不到' })，不一致 ❌（原本 $bv°C）" }
+    continue
+  }
+  if ("$($c.kind)" -eq 'schp') {
+    $n = [int]"$($c.pump)"; $tag = "SGB1DC51_SCHP$($n)_VFD_AOP"; $st = "SGB1DC51_SCHP$($n)_ST"; $val = [double]"$($c.pct)"; $label = "冰水二次泵 SCHP$n 轉速"
+    $b = [CticDdeW]::Read([string[]]@($tag, $st), 3000, 10000); $bd = 0.0
+    $bv = $(if ($null -ne $b -and [double]::TryParse("$($b[0])", [Globalization.NumberStyles]::Float, $inv, [ref]$bd)) { [math]::Round($bd, 1).ToString($inv) } else { '?' })
+    $run = $(if ($null -ne $b -and "$($b[1])".Trim() -match '^1') { '運轉中' } else { '停機中' })
+    if ($DryRun) { $res.lines += "${label}：目前 $bv%（$run）→ $val%（試跑，沒寫）"; continue }
+    $null = [CticDdeW]::Poke($tag, $val.ToString($inv)); Start-Sleep -Seconds 3
+    $a = [CticDdeW]::Read([string[]]@($tag), 3000, 10000); $av = 0.0
+    if ($null -ne $a -and [double]::TryParse("$($a[0])", [Globalization.NumberStyles]::Float, $inv, [ref]$av) -and [math]::Abs($av - $val) -lt 0.05) {
+      $res.lines += "${label}：$bv → $([math]::Round($av, 1).ToString($inv))% ✅（$run，原本 $bv%）" }
+    else { $allOk = $false; $res.lines += "${label}：寫入 $val% 後讀回 $(if ($null -ne $a) { $a[0] } else { '讀不到' })，不一致 ❌（原本 $bv%）" }
     continue
   }
   if ("$($c.kind)" -eq 'iboffset') {
