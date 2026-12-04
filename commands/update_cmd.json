@@ -1,12 +1,11 @@
 {
-  "id": "2026-12-04-r8088-pr98-cop",
+  "id": "2026-12-04-r8088-pr99-watchdog",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-04T19:31:13+08:00",
-  "expires": "2026-12-05T03:31:00+08:00",
-  "note": "重啟本機能管網頁 8088（重裝 tools/ems_calc.py，內容不變）＋ index.html 換 PR #98 磁浮 COP 一次側修正；Cliff 2026-12-04 19:31「重啟8088並更新COP」",
-  "sha": "6f0ed820765f15e9212a2d7c705286fcace533fe",
+  "approved_at": "2026-12-04T21:25:27+08:00",
+  "expires": "2026-12-05T05:25:00+08:00",
+  "note": "PR #99 8088 看門狗＋取消 CTIC_Local_Live 72 小時執行上限（監控電腦 update_cmd.ps1）；Cliff 2026-12-04 21:25「好」",
+  "sha": "96a7b68ee23bd8872f15e1e6d8c7237f23fe507a",
   "files": [
-    { "pc": "bms", "file": "index.html" },
-    { "pc": "bms", "file": "tools/ems_calc.py" }
+    { "pc": "bms", "file": "tools/update_cmd.ps1" }
   ]
 }
