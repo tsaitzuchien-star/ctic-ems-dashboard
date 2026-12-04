@@ -1,11 +1,12 @@
 {
-  "id": "2026-12-04-k32-pr97-schp",
+  "id": "2026-12-04-r8088-pr98-cop",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-04T12:32:44+08:00",
-  "expires": "2026-12-04T20:32:00+08:00",
-  "note": "PR #97 指令信箱加入冰水二次泵轉速 kind=schp；Cliff 2026-12-04 12:32「好要加遠端指令」",
-  "sha": "463a66cff30d5653c88444d84b060459e8282c00",
+  "approved_at": "2026-12-04T19:31:13+08:00",
+  "expires": "2026-12-05T03:31:00+08:00",
+  "note": "重啟本機能管網頁 8088（重裝 tools/ems_calc.py，內容不變）＋ index.html 換 PR #98 磁浮 COP 一次側修正；Cliff 2026-12-04 19:31「重啟8088並更新COP」",
+  "sha": "6f0ed820765f15e9212a2d7c705286fcace533fe",
   "files": [
-    { "pc": "ac", "file": "tools/sched_cmd.ps1" }
+    { "pc": "bms", "file": "index.html" },
+    { "pc": "bms", "file": "tools/ems_calc.py" }
   ]
 }
