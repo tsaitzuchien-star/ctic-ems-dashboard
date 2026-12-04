@@ -229,6 +229,22 @@
         // 用電密度：1 坪 = 3.3058 m²
         const PING_M2 = 3.3058;
         const wPerM2 = (kw, ping) => ping > 0 ? kw * 1000 / (ping * PING_M2) : null;
+        // 磁浮 CHU-2 COP（2026-12-04 修正）：流量計在二次側（讀值隨 SCHP 轉速變），不能乘主機側溫差。
+        // 改用一次側設計流量 2400 LPM = 144 m³/h × 主機出回水溫差（T10−T09，讀不到改用主機自身感測器）÷ 壓縮機 kW。
+        // 一次側流量尚未實測，不確定度約 ±20%；ISO 對外保守值 COP 5.5。實測後把 COP_PRIMARY_M3H 改成實測值。
+        const COP_PRIMARY_M3H = 144;
+        const COP_NOTE = '估計值：一次側流量採設計值 2400 LPM（尚未實測），不確定度約 ±20%，ISO 對外保守值 COP 5.5。二次側流量計不用來算 COP。';
+        function copEst(a) {
+            const num = v => (v === null || v === undefined || v === '' || isNaN(+v)) ? null : +v;
+            const pl = (a && a.plant) || {};
+            const t09 = num(pl.SGB1DC51_Sys_T09), t10 = num(pl.SGB1DC51_Sys_T10);
+            let dT = (t09 != null && t10 != null) ? t10 - t09 : null, src = 'T10−T09';
+            if (dT == null || dT <= 0) { const cs = num(a && a.mag_chws_c), cr = num(a && a.mag_chwr_c); dT = (cs != null && cr != null) ? cr - cs : null; src = '主機感測器'; }
+            const kw = (num(a && a.mag_c1_kw) || 0) + (num(a && a.mag_c2_kw) || 0);
+            if (dT == null || dT < 0.5 || kw <= 5) return null;
+            const q = COP_PRIMARY_M3H * 1.163 * dT, rt = q / 3.517;
+            return { q, rt, cop: q / kw, kwrt: kw / rt, dT, src, kw };
+        }
         const kwhPerPing = (kwh, ping) => ping > 0 ? kwh / ping : null;
         const OFF_HOURS = 510;   // 一個月約 730 小時，扣掉 22 個工作天 × 10 小時上班 ≈ 510 小時下班時間
         const median = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
@@ -721,7 +737,7 @@
             <div class="col-span-full flex flex-wrap justify-between items-center gap-2 text-sm"><span id="sys-status" class="font-mono text-slate-400">連線中…</span><span class="text-xs text-slate-500">只讀，不寫入任何點位・空調監控主機每分鐘更新</span></div>
             <div class="col-span-full grid grid-cols-2 lg:grid-cols-5 gap-4 md:gap-6">
                 <div class="glass-card p-5 border-l-4 border-l-sky-400"><p class="text-slate-400 text-sm">冰水負荷（重新計算）</p><p class="text-3xl font-bold text-white font-mono"><span id="sys-rt">—</span><span class="text-sm font-normal text-slate-400 ml-1">RT</span></p><p class="text-xs text-slate-400 mt-1" id="sys-rt-sub"></p></div>
-                <div class="glass-card p-5 border-l-4 border-l-emerald-400"><p class="text-slate-400 text-sm">磁浮 COP（重新計算）</p><p class="text-3xl font-bold text-white font-mono"><span id="sys-cop">—</span></p><p class="text-xs text-slate-400 mt-1" id="sys-cop-sub"></p></div>
+                <div class="glass-card p-5 border-l-4 border-l-emerald-400"><p class="text-slate-400 text-sm">磁浮 COP（估計值）</p><p class="text-3xl font-bold text-white font-mono"><span id="sys-cop">—</span></p><p class="text-xs text-slate-400 mt-1" id="sys-cop-sub"></p></div>
                 <div class="glass-card p-5 border-l-4 border-l-violet-400"><p class="text-slate-400 text-sm">冰桶液位 01／15</p><p class="text-3xl font-bold text-white font-mono"><span id="sys-ice">—</span><span class="text-sm font-normal text-slate-400 ml-1">%</span></p><p class="text-xs text-slate-400 mt-1" id="sys-ice-sub"></p></div>
                 <div class="glass-card p-5 border-l-4 border-l-amber-400"><p class="text-slate-400 text-sm">運轉中設備</p><p class="text-3xl font-bold text-white font-mono"><span id="sys-run">—</span></p><p class="text-xs text-slate-400 mt-1" id="sys-run-sub"></p></div>
                 <div class="glass-card p-5 border-l-4 border-l-orange-300"><p class="text-slate-400 text-sm">外氣（餐廳外）</p><p class="text-3xl font-bold text-white font-mono"><span id="sys-oa">—</span></p><p class="text-xs text-slate-400 mt-1" id="sys-oa-sub"></p></div>
@@ -826,13 +842,12 @@
             rtSet('sbv-PRE', `旁通閥 ${f0(pl.SGB1DC51_SCHP_45_Valve01_FB)}%`);
             rtSet('sys-hdr', T(13) != null ? `${f1(T(13))} °C` : '');
             rtSet('sys-t19', T(19) != null ? `冷卻入水 ${f1(T(19))} °C` : '');
-            // 重新計算冷凍噸與 COP：Q(kW)=流量(m³/h)×1.163×(回水−出水)，1 RT = 3.517 kW
-            const flow = sysNum(a.flow_m3h), dT = (sysNum(a.mag_chwr_c) != null && sysNum(a.mag_chws_c) != null) ? a.mag_chwr_c - a.mag_chws_c : null;
-            const q = (flow != null && dT != null && chu2 === 'run') ? flow * 1.163 * dT : null;
-            rtSet('sys-rt', q != null ? fmt(q / 3.517, 0) : '—');
-            rtSet('sys-rt-sub', q != null ? `流量 ${fmt(flow, 1)} m³/h × 溫差 ${fmt(dT, 1)} °C（原畫面 ${f0(a.cop_rt)} RT 用固定溫差 7.9 °C）` : '磁浮沒在跑或讀不到流量／溫度');
-            rtSet('sys-cop', q != null && kw ? fmt(q / kw, 2) : '—');
-            rtSet('sys-cop-sub', q != null && kw ? `冷凍能力 ${fmt(q, 0)} kW ÷ 壓縮機 ${fmt(kw, 0)} kW（原畫面 ${f1(a.cop)}）` : '—');
+            // 冷凍噸與 COP：見 copEst()（一次側設計流量 × 主機出回水溫差 ÷ 壓縮機 kW）
+            const flow = sysNum(a.flow_m3h), ce = chu2 === 'run' ? copEst(a) : null;
+            rtSet('sys-rt', ce ? fmt(ce.rt, 0) : '—');
+            rtSet('sys-rt-sub', ce ? `<span title="${COP_NOTE}">一次側 ${COP_PRIMARY_M3H} m³/h（設計值）× 溫差 ${fmt(ce.dT, 2)} °C（${ce.src}）・二次側流量 ${fmt(flow, 1)} m³/h</span>` : '磁浮沒在跑或讀不到溫度');
+            rtSet('sys-cop', ce ? fmt(ce.cop, 1) : '—');
+            rtSet('sys-cop-sub', ce ? `<span title="${COP_NOTE}">冷凍能力 ${fmt(ce.q, 0)} kW ÷ 壓縮機 ${fmt(ce.kw, 0)} kW・估計值，保守值 5.5 ⓘ</span>` : '—');
             rtSet('sys-ice', `${iceOk(1) ? f0(i1) : '故障'}／${iceOk(2) ? f0(i2) : '故障'}`); rtSet('sys-ice-sub', `低於 ${f0(a.ice_low_sp)}% 會啟動冰機・${bcu === 'run' ? '製冰中' : ice === 'run' ? '融冰中' : '未製冰'}`);
             rtSet('sys-run', noPlant ? '—' : `${nRun + (chu2 === 'run') + (bcu === 'run')} 台`);
             rtSet('sys-run-sub', noPlant ? '等 ac_logger 更新' : [chu2 === 'run' ? 'CHU-2' : '', bcu === 'run' ? 'BCU-1' : '', ...runList].filter(Boolean).join('、') || '全部停止');
@@ -874,9 +889,9 @@
                 rtPct('rt-c1pct', a.mag_c1_pct); rtPct('rt-c2pct', a.mag_c2_pct);
                 rtSet('rt-ckw', `${fmt(a.mag_c1_kw, 1)}／${fmt(a.mag_c2_kw, 1)}`); rtSet('rt-magkw', fmt((a.mag_c1_kw || 0) + (a.mag_c2_kw || 0), 1));
                 rtSet('rt-limit', fmt(a.mag_limit_pct, 0)); rtSet('rt-chw', `${fmt(a.mag_chws_c, 1)}／${fmt(a.mag_chwr_c, 1)}`); rtSet('rt-cw', `${fmt(a.mag_cws_c, 1)}／${fmt(a.mag_cwr_c, 1)}`);
-                // 正確算法：Q(kW)=流量 m³/h×1.163×(回水−出水)；RT=Q/3.517；COP=Q/冰機 kW；kW/RT=冰機 kW/RT（中控畫面的公式少除 3.517、溫差為固定值）
-                { const kwe = (a.mag_c1_kw || 0) + (a.mag_c2_kw || 0), dT = (a.mag_chwr_c ?? 0) - (a.mag_chws_c ?? 0), q = (a.flow_m3h || 0) * 1.163 * dT, rtn = q / 3.517;
-                  rtSet('rt-cop', kwe > 5 && dT > 0.5 && q > 0 ? `${fmt(q / kwe, 2)}／${fmt(kwe / rtn, 2)} <span class="text-xs text-slate-400">（${fmt(rtn, 0)} RT・溫差 ${fmt(dT, 1)}°C）</span>` : '<span class="text-slate-400">冰機未運轉</span>'); }
+                // COP／kW/RT：見 copEst()（2026-12-04 修正，不再用二次側流量計 × 主機側溫差）
+                { const ce = copEst(a);
+                  rtSet('rt-cop', ce ? `<span title="${COP_NOTE}">${fmt(ce.cop, 1)}／${fmt(ce.kwrt, 2)} <span class="text-xs text-slate-400">（約 ${fmt(ce.rt, 0)} RT・溫差 ${fmt(ce.dT, 2)}°C・估計值 ⓘ）</span></span>` : '<span class="text-slate-400">冰機未運轉</span>'); }
                 updateLight(a.light); updateZones(a);
                 [[1, a.ice01_pct], [2, a.ice02_pct]].forEach(([k, v]) => { if (iceOk(k)) rtPct('rt-ice' + k, v); else { rtSet('rt-ice' + k, `<span class="text-amber-300 text-xs">${ICE_BROKEN[k]}</span>`); const b = document.getElementById('rt-ice' + k + '-bar'); if (b) b.style.width = '0%'; } });
                 rtSet('rt-tank', `${fmt(a.tank_out_c, 1)}／${fmt(a.tank_in_c, 1)}`); rtSet('rt-icesp', fmt(a.ice_low_sp, 0) + ' %' + (a.plant && a.plant.SGB1DC51_CHU2_Sys_IcePoint_Load != null ? (a.plant.SGB1DC51_CHU2_Sys_IcePoint_Load ? ' <span class="text-xs text-amber-300">（低於此值自動開磁浮 CHU-2：Enable）</span>' : ' <span class="text-xs text-slate-400">（低於此值自動開磁浮 CHU-2：Disable）</span>') : '')); rtSet('rt-bcut', `${fmt(a.bcu_chws_c, 1)}／${fmt(a.bcu_chwr_c, 1)}`);
