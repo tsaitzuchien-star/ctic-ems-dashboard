@@ -1,11 +1,12 @@
 {
-  "id": "2026-12-04-r8088-pr100-stale",
+  "id": "2026-12-07-k32-pr101-ctwb-dry",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-04T23:09:46+08:00",
-  "expires": "2026-12-05T07:09:00+08:00",
-  "note": "PR #100 8088 看門狗補強：需量超過 3 分鐘沒更新也自動重啟（監控電腦 update_cmd.ps1）；Cliff 2026-12-04 23:09「好」",
-  "sha": "e74303a5ca2569693f465b9a2709a90cf6068ca8",
+  "approved_at": "2026-12-07T13:50:22+08:00",
+  "expires": "2026-12-07T21:50:00+08:00",
+  "note": "PR #101 水塔濕球設定規則 DRY RUN（只記錄不寫入，CT_WB_LIVE=false）＋ct_wb 紀錄同步到雲端；Cliff 2026-12-07 13:50「好,執行」",
+  "sha": "37896773cb82a6d5ee7e145e32585ad679b884f5",
   "files": [
-    { "pc": "bms", "file": "tools/update_cmd.ps1" }
+    { "pc": "ac", "file": "tools/mag_auto.ps1" },
+    { "pc": "bms", "file": "tools/circuit_export.py" }
   ]
 }
