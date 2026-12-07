@@ -250,7 +250,7 @@ def copy_ac_files(out_dir):
     """把空調監控主機的每分鐘記錄複製到雲端資料夾；讀不到就記一筆，不影響迴路匯出。"""
     import shutil
     today = dt.date.today()
-    names = [f"{p}_{d:%Y-%m-%d}.csv" for p in ("AC", "PLANT", "FCU", "mag_auto", "fcu_guard") for d in (today - dt.timedelta(days=1), today)]
+    names = [f"{p}_{d:%Y-%m-%d}.csv" for p in ("AC", "PLANT", "FCU", "mag_auto", "fcu_guard", "ct_wb") for d in (today - dt.timedelta(days=1), today)]
     names += ["ac_latest.json", "mag_auto_status.json", "fcu_guard_status.json",
               "sched_cmd_result.json", "sched_cmd.log", "sched_changes.log"]
     try:   # 匯出歷史（sched_cmd kind=hist）的合併檔與進度紀錄

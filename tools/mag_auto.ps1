@@ -519,6 +519,74 @@ function Oa-Sp-Guard($now) {
   "$($now.ToString('s')) OA_SP $x -> $OA_SP_MAX live=$Live" | Out-File (Join-Path $Out 'mag_auto.log') -Append -Encoding utf8
 }
 
+# 冷卻水塔濕球設定（2026-12-07 Cliff「執行」：先 DRY RUN 一天，只記錄不寫入；真的寫入要再一次「執行」並改 $CT_WB_LIVE）
+# 規則：水塔設定 = 外氣濕球（MAU、PAH_111 有效者取低）+ 3.5 °C，下限 $CT_WB_FLOOR，上限 CT1/2/3 = 35/30/27（現行固定值）；
+#   每 15 分鐘最多動 1 °C，差不到 0.5 °C 不動；只在磁浮 CHU-2 運轉、製冰主機 BCU 停機時動作。
+#   磁浮停機 → 維持目前設定（不爬回上限）；兩支外氣都無效 → 回固定值 35/30/27。
+#   感測器有效：溫度 -10–45、濕度 1–100，且同一組數值不變不超過 30 分鐘（12/5 MAU 凍結 21 小時的教訓）。
+#   下限暫定 24 °C：B029 總變電站箱型冷氣 PKG-2B1 也用冷卻水，最低進水溫度還沒查到（試算原為 20）。
+#   人員手動改了設定（和程式上次寫的不同）→ 讓手 60 分鐘。只寫 SGB1DC51_CT1/2/3_PID_SP。
+#   同時記錄露點規則（露點 >20 °C 啟動、<19 解除）會不會觸發，只記錄、不動作（Cliff 2026-12-07）。
+# 記錄：C:\BMS_Export\ct_wb_yyyy-MM-dd.csv。停用：C:\BMS_Export\ct_wb_off.txt。
+$CT_WB_LIVE = $false
+$CT_WB_CEIL = @{ 1 = 35.0; 2 = 30.0; 3 = 27.0 }; $CT_WB_FLOOR = 24.0; $CT_WB_ADD = 3.5
+$CT_WB_STEP = 1.0; $CT_WB_STEP_S = 900; $CT_WB_DB = 0.5; $CT_WB_STALE_MIN = 30; $CT_WB_HOLD_S = 3600
+$script:ctAt = [datetime]::MinValue; $script:ctSp = @{}; $script:ctLast = @{}; $script:ctWrote = @{}; $script:ctManual = @{}
+$script:ctSens = @{ MAU = @('', 0); PAH = @('', 0) }; $script:ctR1 = $false
+function Ct-Dew($t, $h) { $g = [math]::Log($h / 100) + 17.62 * $t / (243.12 + $t); return 243.12 * $g / (17.62 - $g) }
+function Ct-Wb($t, $h) {   # Stull 2011
+  return ($t * [math]::Atan(0.151977 * [math]::Sqrt($h + 8.313659)) + [math]::Atan($t + $h) - [math]::Atan($h - 1.676331) +
+          0.00391838 * [math]::Pow($h, 1.5) * [math]::Atan(0.023101 * $h) - 4.686035)
+}
+function Ct-Wb-Guard($now) {
+  if (($now - $script:ctAt).TotalSeconds -lt 60) { return }
+  $script:ctAt = $now
+  if (Test-Path (Join-Path $Out 'ct_wb_off.txt')) { return }
+  $tags = [string[]]@('AHU_111_MAU_OATEMP', 'AHU_111_MAU_OARH', 'PAH_111_OAT', 'PAH_111_OAH', 'SGB1DC51_CHU2_ST', 'SGB1DC51_BCU_ST',
+                      'SGB1DC51_CT1_PID_SP', 'SGB1DC51_CT2_PID_SP', 'SGB1DC51_CT3_PID_SP')
+  $v = [CticDdeW]::Read($tags); if ($null -eq $v) { return }
+  $n = New-Object object[] $tags.Count; for ($i = 0; $i -lt $tags.Count; $i++) { $n[$i] = Num $v[$i] }   # 逐一放，讀不到的保持 null、索引不位移
+  $ok = @(); $flag = @()
+  foreach ($s in @(@('MAU', $n[0], $n[1]), @('PAH', $n[2], $n[3]))) {
+    $nm = $s[0]; $t = $s[1]; $h = $s[2]; $key = "$t/$h"
+    if ($script:ctSens[$nm][0] -eq $key) { $script:ctSens[$nm][1]++ } else { $script:ctSens[$nm] = @($key, 0) }
+    $inRange = ($null -ne $t -and $null -ne $h -and $t -ne 0 -and $t -ge -10 -and $t -le 45 -and $h -gt 1 -and $h -le 100)
+    if (-not $inRange) { $flag += "$nm 無效" } elseif ($script:ctSens[$nm][1] -ge $CT_WB_STALE_MIN) { $flag += "$nm 凍結" } else { $ok += , @($nm, $t, $h) }
+  }
+  $dews = @($ok | ForEach-Object { Ct-Dew $_[1] $_[2] }); $wbs = @($ok | ForEach-Object { Ct-Wb $_[1] $_[2] })
+  $dew = $(if ($dews.Count) { ($dews | Measure-Object -Average).Average } else { $null })
+  if ($dews.Count -eq 2 -and [math]::Abs($dews[0] - $dews[1]) -gt 2) { $flag += '兩支露點差>2°C'; $dew = $null }
+  $wb = $(if ($wbs.Count) { ($wbs | Measure-Object -Minimum).Minimum } else { $null })
+  if ($null -ne $dew) { if (-not $script:ctR1 -and $dew -gt 20) { $script:ctR1 = $true } elseif ($script:ctR1 -and $dew -lt 19) { $script:ctR1 = $false } }
+  $chu2 = ($n[4] -gt 0.5); $bcu = ($n[5] -gt 0.5); $act = ($chu2 -and -not $bcu -and $null -ne $wb)
+  $acts = @(); $would = @{}
+  foreach ($k in 1, 2, 3) {
+    $actual = $n[5 + $k]
+    if (-not $script:ctSp.ContainsKey($k)) { $script:ctSp[$k] = $(if ($null -ne $actual -and $actual -ge 20 -and $actual -le 35) { [math]::Round($actual, 1) } else { $CT_WB_CEIL[$k] }) }
+    if ($CT_WB_LIVE -and $script:ctWrote.ContainsKey($k) -and $null -ne $actual -and [math]::Abs($actual - $script:ctWrote[$k]) -gt 0.05) {
+      $script:ctManual[$k] = $now; $script:ctSp[$k] = [math]::Round($actual, 1); $script:ctWrote.Remove($k); $acts += "CT$k 人員改成 $actual，讓手 60 分鐘" }
+    if ($script:ctManual.ContainsKey($k) -and ($now - $script:ctManual[$k]).TotalSeconds -lt $CT_WB_HOLD_S) { $would[$k] = $script:ctSp[$k]; continue }
+    $tgt = $(if ($act) { [math]::Min($CT_WB_CEIL[$k], [math]::Max($CT_WB_FLOOR, $wb + $CT_WB_ADD)) } elseif ($null -eq $wb) { $CT_WB_CEIL[$k] } else { $script:ctSp[$k] })
+    $sp = $script:ctSp[$k]
+    $due = (-not $script:ctLast.ContainsKey($k)) -or (($now - $script:ctLast[$k]).TotalSeconds -ge $CT_WB_STEP_S)
+    if ([math]::Abs($tgt - $sp) -ge $CT_WB_DB -and $due) {
+      $new = [math]::Round($sp + [math]::Max(-$CT_WB_STEP, [math]::Min($CT_WB_STEP, $tgt - $sp)), 1)
+      $script:ctSp[$k] = $new; $script:ctLast[$k] = $now
+      if ($CT_WB_LIVE) {
+        $tag = "SGB1DC51_CT$($k)_PID_SP"; $null = [CticDdeW]::Poke($tag, $new.ToString($inv)); Start-Sleep -Seconds 2
+        $rb = [CticDdeW]::Read([string[]]@($tag)); $rv = $(if ($null -ne $rb) { Num $rb[0] } else { $null })
+        if ($null -ne $rv -and [math]::Abs($rv - $new) -lt 0.05) { $script:ctWrote[$k] = $new; $acts += "CT$k $sp→$new ✅" } else { $acts += "CT$k 寫 $new 讀回 $rv ❌" }
+      } else { $acts += "CT$k $sp→$new（DRY 沒寫）" }
+    }
+    $would[$k] = $script:ctSp[$k]
+  }
+  $f = Join-Path $Out ('ct_wb_' + $now.ToString('yyyy-MM-dd') + '.csv')
+  if (-not (Test-Path $f)) { 'time,live,mau_t,mau_rh,pah_t,pah_rh,valid,flags,dew_c,wb_c,dew_rule_on,chu2,bcu,ct1_actual,ct2_actual,ct3_actual,ct1_target,ct2_target,ct3_target,action' | Out-File $f -Encoding utf8 }
+  $row = @($now.ToString('yyyy-MM-dd HH:mm:ss'), [int]$CT_WB_LIVE, (R1 $n[0]), (R1 $n[1]), (R1 $n[2]), (R1 $n[3]), $ok.Count, ($flag -join ' '), (R1 $dew), (R1 $wb),
+           [int]$script:ctR1, [int]$chu2, [int]$bcu, (R1 $n[6]), (R1 $n[7]), (R1 $n[8]), $would[1], $would[2], $would[3], ($acts -join ' / '))
+  ($row | ForEach-Object { "$_" -replace ',', ';' }) -join ',' | Out-File $f -Append -Encoding utf8
+}
+
 # 磁浮排程自動補勾（2026-11-14 Cliff 授權：同仁忘記勾磁浮，可自己勾選啟動，事後通知）
 # 上班日（週一到週五，C:\BMS_Export\holidays.txt 列的日期除外）至少要涵蓋 07:30–18:00；
 # ac_events.txt 有登記的活動日，要涵蓋「活動開始前 30 分鐘 → 活動結束」。
@@ -578,6 +646,7 @@ function Step {
   $now = Get-Date
   try { Oa-Sp-Guard $now } catch { }
   try { Chu2-Guard $now } catch { }
+  try { Ct-Wb-Guard $now } catch { "$(Get-Date -f s) ct_wb $($_.Exception.Message)" | Out-File (Join-Path $Out 'mag_auto.log') -Append -Encoding utf8 }
   $m = Read-Mag
   $d = Read-Demand
   if (-not $m -or $null -eq $m.limit) { Save $now $d $m '' '' '' 'no-intouch'; return }
