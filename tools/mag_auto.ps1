@@ -528,7 +528,7 @@ function Oa-Sp-Guard($now) {
 #   人員手動改了設定（和程式上次寫的不同）→ 讓手 60 分鐘。只寫 SGB1DC51_CT1/2/3_PID_SP。
 #   同時記錄露點規則（露點 >20 °C 啟動、<19 解除）會不會觸發，只記錄、不動作（Cliff 2026-12-07）。
 # 記錄：C:\BMS_Export\ct_wb_yyyy-MM-dd.csv。停用：C:\BMS_Export\ct_wb_off.txt。
-$CT_WB_LIVE = $false
+$CT_WB_LIVE = $true    # 2026-12-09 Cliff 第二次「執行」：DRY RUN（12/7–12/8）核對通過，正式寫入
 $CT_WB_CEIL = @{ 1 = 35.0; 2 = 30.0; 3 = 27.0 }; $CT_WB_FLOOR = 24.0; $CT_WB_ADD = 3.5
 $CT_WB_STEP = 1.0; $CT_WB_STEP_S = 900; $CT_WB_DB = 0.5; $CT_WB_STALE_MIN = 30; $CT_WB_HOLD_S = 3600
 $script:ctAt = [datetime]::MinValue; $script:ctSp = @{}; $script:ctLast = @{}; $script:ctWrote = @{}; $script:ctManual = @{}
