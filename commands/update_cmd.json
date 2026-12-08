@@ -1,12 +1,12 @@
 {
-  "id": "2026-12-07-k32-pr101-ctwb-dry",
+  "id": "2026-12-08-dq1-pr102-quality-gate",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-07T13:50:22+08:00",
-  "expires": "2026-12-07T21:50:00+08:00",
-  "note": "PR #101 水塔濕球設定規則 DRY RUN（只記錄不寫入，CT_WB_LIVE=false）＋ct_wb 紀錄同步到雲端；Cliff 2026-12-07 13:50「好,執行」",
-  "sha": "37896773cb82a6d5ee7e145e32585ad679b884f5",
+  "approved_at": "2026-12-08T18:50:41+08:00",
+  "expires": "2026-12-09T02:50:00+08:00",
+  "note": "PR #102 LINE 日報資料品質閘門（電表凍結/跳值/分路偏差時不發節電數字）；Cliff 2026-12-08 18:50「執行」",
+  "sha": "79cdc7c80b950546cea0ba7db6af75176f65a71f",
   "files": [
-    { "pc": "ac", "file": "tools/mag_auto.ps1" },
-    { "pc": "bms", "file": "tools/circuit_export.py" }
+    { "pc": "bms", "file": "tools/ems_calc.py" },
+    { "pc": "bms", "file": "tools/line_push.py" }
   ]
 }
