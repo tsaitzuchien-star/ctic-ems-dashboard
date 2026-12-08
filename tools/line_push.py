@@ -41,7 +41,11 @@ FEED_URL = ("https://api.github.com/repos/tsaitzuchien-star/Smart-Energy-Dashboa
 FEED_EVERY_S = 120             # 最多每 2 分鐘送一批
 FEED_MAX_CHARS = 60000         # workflow_dispatch 單一輸入上限 65535 字
 FEED_QUEUE_MAX = 300
-FEED_FALLBACK_TRIES = 3        # 指令結果連續 3 次（約 6 分鐘）送不上 GitHub → 改推 LINE
+FEED_FALLBACK_TRIES = 3
+# 已知資料異常的日子（上線前的事件）：不進節電基準、不進累計。
+# 2026-11-30 08:45～12-08 12:00 大部分分路電表通訊中斷，磁浮電表讀值凍結（日報誤算成省 100%）。
+DQ_KNOWN_BAD = {"2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+                "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"}        # 指令結果連續 3 次（約 6 分鐘）送不上 GitHub → 改推 LINE
 
 
 def _hist_baseline():
@@ -420,7 +424,7 @@ class Notifier:
             pv_kwh = pv.get("today_kwh") if (pv.get("updated") or "")[:10] == day else prev.get("pv_kwh")
             days[day] = {"peak": ems.get("today_peak_kw"), "peak_at": ems.get("today_peak_at"),
                          "kwh": ems.get("today_kwh"), "mag": ems.get("mag_today"), "live": live or prev_live,
-                         "wd": now.weekday() < 5, "pv_kwh": pv_kwh}
+                         "wd": now.weekday() < 5, "pv_kwh": pv_kwh, "dq": ems.get("quality") or prev.get("dq")}
         for k in sorted(days)[:-60]:              # 保留 60 天，給「節電成效」比較人工時期
             days.pop(k)
         hm = now.strftime("%H:%M")
@@ -431,9 +435,13 @@ class Notifier:
             d = days.get(y)
             if d:
                 m = d.get("mag") or {}
-                self._push(f"昨日摘要 {y[5:]}\n最高 15 分鐘需量 {_f(d['peak'], 1)} kW（{d['peak_at'] or '—'}）\n"
-                           + self._kwh_lines(d) + "\n" + f"磁浮運轉 {_f(m.get('run_hours'), 1)} h・{_f(m.get('kwh'))} 度\n"
-                           + self._savings(y, d), force=True)
+                bad = self._dq_text(y, d)
+                if bad:                       # 資料品質不過：不算節電，改推異常說明
+                    self._push(f"昨日摘要 {y[5:]}\n" + bad, force=True)
+                else:
+                    self._push(f"昨日摘要 {y[5:]}\n最高 15 分鐘需量 {_f(d['peak'], 1)} kW（{d['peak_at'] or '—'}）\n"
+                               + self._kwh_lines(d) + "\n" + f"磁浮運轉 {_f(m.get('run_hours'), 1)} h・{_f(m.get('kwh'))} 度\n"
+                               + self._savings(y, d), force=True)
             else:
                 self._save()
         if hm >= SUMMARY_PM and done.get("pm") != day:
@@ -443,6 +451,9 @@ class Notifier:
                 m = d.get("mag") or {}
                 lines = [f"今日摘要 {day[5:]}", f"最高 15 分鐘需量 {_f(d['peak'], 1)} kW（{d['peak_at'] or '—'}）",
                          f"用電至今 {_f(d['kwh'])} 度", f"磁浮運轉 {_f(m.get('run_hours'), 1)} h・{_f(m.get('kwh'))} 度"]
+                dq = d.get("dq") or {}
+                if dq and not dq.get("ok"):
+                    lines = [f"今日摘要 {day[5:]}", self._dq_text(day, d, today=True)]
                 if mag:
                     lines.append(f"磁浮控制：{'自動' if mag.get('mode') == 'LIVE' else '試跑'}，上限 {_f(mag.get('limit_read'))}%")
                 self._push("\n".join(lines), force=True)
@@ -459,6 +470,36 @@ class Notifier:
             return f"台電電表 {_f(d['kwh'])} 度\n總用電 —（太陽能資料缺）"
         return f"台電電表 {_f(d['kwh'])} 度＋太陽能 {_f(pv)} 度\n總用電 {_f(d['kwh'] + pv)} 度"
 
+    def _dq_ref(self, day, wd):
+        """同類日（平日／假日）資料正常時「有在跳的電表數」，最近 5 天。"""
+        return [(v.get("dq") or {}).get("changed") for k, v in sorted(self.state["days"].items())
+                if k < day and v.get("wd") == wd and (v.get("dq") or {}).get("ok")][-5:]
+
+    def _dq_text(self, day, d, today=False):
+        """資料品質不過 → 回傳異常說明（不含節電數字）；正常回傳空字串。
+        昨天的判斷要整天資料，加上「有在跳的電表數 vs 同類日」比較。"""
+        dq = d.get("dq")
+        if not dq:
+            return ""
+        issues = list(dq.get("issues") or [])
+        if not today:
+            ref = sorted(x for x in self._dq_ref(day, d.get("wd")) if x)
+            ch = dq.get("changed")
+            if ch and len(ref) >= 3:
+                med = ref[len(ref) // 2]
+                if ch < med * 0.5 or ch > med * 2:
+                    issues.append(f"有在跳的電表 {ch} 個，平常約 {med} 個")
+                    dq["ok"] = False
+        if not issues:
+            return ""
+        dq["ok"] = False
+        panels = dq.get("panels") or []
+        ptxt = ""
+        if panels:
+            ptxt = "\n影響範圍：" + "、".join(panels[:8]) + (f" 等 {len(panels)} 區" if len(panels) > 8 else "")
+        head = "⚠ 資料異常，今日不發報" if not today else "⚠ 資料異常，磁浮度數與節電暫不計算"
+        return head + "\n" + "\n".join("・" + x for x in issues[:4]) + ptxt + "\n（請查監控電腦 InTouch 電表通訊）"
+
     def _savings(self, day, d):
         """節電成效：自動控制當天的磁浮度數 vs 人工時期同類日（平日／假日）平均。
         line_state 裡人工日不足 3 天時，改用歷史基準 site\\data\\savings_baseline.json
@@ -466,9 +507,12 @@ class Notifier:
         if not d.get("live"):
             return "節電成效：尚未由自動控制接手（試跑／人工）"
         days = self.state["days"]
-        ref = [v["mag"]["kwh"] for k, v in sorted(days.items()) if k < day and not v.get("live")
+        def ok(k, v):                     # 資料異常的日子不進基準、不進累計
+            return k not in DQ_KNOWN_BAD and (v.get("dq") or {}).get("ok", True)
+        ref = [v["mag"]["kwh"] for k, v in sorted(days.items()) if k < day and not v.get("live") and ok(k, v)
                and v.get("wd") == d.get("wd") and (v.get("mag") or {}).get("kwh")][-10:]
-        live_days = [(k, v) for k, v in sorted(days.items()) if k <= day and v.get("live") and (v.get("mag") or {}).get("kwh")]
+        live_days = [(k, v) for k, v in sorted(days.items())
+                     if k <= day and v.get("live") and ok(k, v) and (v.get("mag") or {}).get("kwh")]
         mk = (d.get("mag") or {}).get("kwh")
         if mk is None:
             return "節電成效：磁浮度數缺，暫不計算"

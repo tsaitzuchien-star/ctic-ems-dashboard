@@ -229,6 +229,7 @@ def build(rows, forecast=None, now=None):
         "plant": series("plant"),
         "ice_runs": ice_runs(raw_iv),
         "mag_today": mag_today(today_raw),
+        "quality": data_quality(rows, today, now) if rows else None,
         "forecast": forecast or {},
         "limits": {p: v for p, v in _PERIOD_LIMIT.items()},
     }
@@ -527,6 +528,140 @@ def fcu_summary(rows, fmap, now):
         "series": {"times": times, "oat_c": oat_s, "fcu_on": on_s, "room_t_c": tin_s},
     }
     return summary, {r: pack(ss) for r, ss in rooms.items()}
+
+
+# ---------------- 資料品質檢查（2026-12-08，Cliff 核准） ----------------
+# 2026-11-30 08:45～12-08 12:00 大部分分路電表通訊中斷、讀值凍結 8 天，日報照算出「省 100%」。
+# 算節電數字之前先檢查：1) 讀值超過 2 小時不動  2) 有在跳的標籤數突然掉或暴增  3) 分路加總和總表差太多。
+DQ_STALE_H = 2.0             # 超過 2 小時不動算凍結
+DQ_RATIO_MIN = 0.5           # 分路加總／總表 低於 50% 算異常（正常平日約 0.9、假日約 0.8；凍結時 0.14）
+DQ_RATIO_DAY_MIN = 0.6       # 整天比例下限
+DQ_MAIN_MIN_KW = 50.0        # 總表低於這個值不判斷比例（避免分母太小）
+DQ_CHANGED_LOW, DQ_CHANGED_HIGH = 0.5, 2.0   # 有在跳的標籤數 vs 同類日中位數
+DQ_JUMP_KW = {MAIN_KWH: 1500.0, MAG_TAG: 400.0, BCU_TAG: 500.0, PLANT_FEEDER: 1000.0}   # 15 分鐘換算 kW 超過＝跳表
+DQ_JUMP_NAME = {MAIN_KWH: "台電總表", MAG_TAG: "磁浮 CHU-2", BCU_TAG: "儲冰主機 BCU-1", PLANT_FEEDER: "空調主機房饋線"}
+DQ_GROUP_NAME = {"F0_B1P2": "B1 空調機房", "F0_B1P1": "B1 B016", "F0_B2P1": "B1 B027", "F0_A2P1": "B1 B034",
+                 "F0_B2P2": "B1 主配電", "F1_B2P1": "1F B126", "F1_G": "1F C棟"}
+
+
+def _group(tag):
+    p = tag.split("_")
+    return "_".join(p[:2]) if tag.startswith("F") and len(p) > 2 else None
+
+
+def _group_label(g):
+    if g in DQ_GROUP_NAME:
+        return DQ_GROUP_NAME[g]
+    f, rest = g.split("_", 1)
+    return f"{FLOOR_NAME.get(f, f)} {rest}"
+
+
+def changed_tags(day_rows):
+    """這天讀值有變動的標籤數（整天都不動的不算）。"""
+    first, seen = {}, set()
+    for _, v in day_rows:
+        for k, x in v.items():
+            if k not in first:
+                first[k] = x
+            elif x != first[k]:
+                seen.add(k)
+    return len(seen)
+
+
+def data_quality(rows, day, now=None, ref_changed=None):
+    """某一天（date）的迴路資料品質 → {"ok", "issues": [文字], "panels": [凍結的盤區], "ratio", "changed"}。
+
+    rows：parse_wide 的結果（可含前後天，只看 day 當天＋隔天第一列）。
+    ref_changed：同類日（平日／假日）資料正常時的「有在跳的標籤數」清單；少於 3 天就不檢查第 2 項。
+    今天（day == now.date()）只看到目前為止，第 2 項不檢查（要整天才準）。"""
+    now = now or datetime.utcnow() + timedelta(hours=8)
+    day_rows = [(t, v) for t, v in rows if t.date() == day]
+    nxt = [(t, v) for t, v in rows if t.date() == day + timedelta(days=1)][:1]
+    issues, panels = [], []
+    if len(day_rows) < 2:
+        return {"ok": False, "issues": ["當天迴路資料不足"], "panels": [], "ratio": None, "changed": None,
+                "day": day.isoformat()}
+    is_today = day == now.date()
+    last_t = day_rows[-1][0]
+    if is_today and (now - last_t).total_seconds() > DQ_STALE_H * 3600:
+        issues.append(f"迴路匯出 {(now - last_t).total_seconds() / 3600:.1f} 小時沒更新（最後 {last_t:%H:%M}）")
+
+    # 1) 總表累積度數超過 2 小時不動（總表一定有負載）
+    run_start, prev = None, None
+    for t, v in day_rows:
+        x = v.get(MAIN_KWH)
+        if x is None:
+            continue
+        if prev is not None and x == prev[1]:
+            if (t - prev[0]).total_seconds() >= DQ_STALE_H * 3600:
+                issues.append(f"台電總表讀值 {prev[0]:%H:%M} 起超過 2 小時不動")
+                break
+        else:
+            prev = (t, x)
+
+    # 3) 分路加總 vs 總表（逐小時；連續 2 小時以上偏低＝分路電表凍結或通訊中斷）
+    seq = day_rows + nxt
+    hourly = defaultdict(lambda: [0.0, 0.0])
+    for t, kw in intervals(seq):
+        if t.date() != day:
+            continue
+        a = aggregate(kw)
+        if a["total"] is None:
+            continue
+        hourly[t.hour][0] += sum(a["floors"].values()) / 4
+        hourly[t.hour][1] += a["total"] / 4
+    fl = sum(h[0] for h in hourly.values())
+    mn = sum(h[1] for h in hourly.values())
+    ratio = fl / mn if mn > 0 else None
+    bad = [h for h in sorted(hourly) if hourly[h][1] >= DQ_MAIN_MIN_KW and hourly[h][0] / hourly[h][1] < DQ_RATIO_MIN]
+    streak, best = [], []
+    for h in bad:
+        streak = streak + [h] if streak and h == streak[-1] + 1 else [h]
+        if len(streak) > len(best):
+            best = streak
+    if len(best) >= DQ_STALE_H or (ratio is not None and mn > DQ_MAIN_MIN_KW * 4 and ratio < DQ_RATIO_DAY_MIN):
+        h0 = best[0] if best else 0
+        issues.append(f"分路電表加總只有總表的 {ratio * 100:.0f}%（{h0:02d}:00 起），疑似電表通訊中斷、讀值凍結")
+        # 找凍結的盤區：該時段內一個標籤都沒動、但標籤數 ≥5 的群組
+        w0 = datetime.combine(day, datetime.min.time()) + timedelta(hours=h0)
+        win = [(t, v) for t, v in day_rows if t >= w0]
+        cnt, moved = defaultdict(int), set()
+        first = {}
+        for _, v in win:
+            for k, x in v.items():
+                if k not in first:
+                    first[k] = x
+                    g = _group(k)
+                    if g:
+                        cnt[g] += 1
+                elif x != first[k]:
+                    g = _group(k)
+                    if g:
+                        moved.add(g)
+        panels = [_group_label(g) for g in sorted(cnt) if cnt[g] >= 5 and g not in moved]
+
+    # 跳表：關鍵電表 15 分鐘換算 kW 超過上限（例如通訊恢復時一次補上好幾天的度數）
+    for (t0, v0), (t1, v1) in zip(seq, seq[1:]):
+        if t0.date() != day:
+            continue
+        mins = (t1 - t0).total_seconds() / 60
+        if mins <= 0:
+            continue
+        for tag, lim in DQ_JUMP_KW.items():
+            if tag in v0 and tag in v1:
+                kw = (v1[tag] - v0[tag]) / mins * 60
+                if kw > lim:
+                    issues.append(f"{DQ_JUMP_NAME[tag]} 電表跳表 +{v1[tag] - v0[tag]:.0f} 度（{t0:%H:%M}→{t1:%H:%M}）")
+
+    # 2) 有在跳的標籤數 vs 同類日
+    changed = changed_tags(seq)
+    ref = sorted(x for x in (ref_changed or []) if x)
+    if not is_today and len(ref) >= 3:
+        med = ref[len(ref) // 2]
+        if changed < med * DQ_CHANGED_LOW or changed > med * DQ_CHANGED_HIGH:
+            issues.append(f"有在跳的電表 {changed} 個，平常約 {med} 個")
+    return {"ok": not issues, "issues": issues, "panels": panels,
+            "ratio": round(ratio, 2) if ratio is not None else None, "changed": changed, "day": day.isoformat()}
 
 
 # ---------------- 節電成效與年度目標（2026-11-06） ----------------
