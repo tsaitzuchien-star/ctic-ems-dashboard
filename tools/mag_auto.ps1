@@ -613,6 +613,41 @@ function Chu2-Need($t) {
   if ($null -eq $on) { return $null }
   return [pscustomobject]@{ on = $on; off = $off; why = ($why -join '、') }
 }
+# 冬季開機門檻（2026-12-10 Cliff 選「折衷」：明年空調度數要比今年少 3%）
+# 1–3 月的一般上班日（沒有活動）不自動補勾磁浮排程，改成「房間真的熱了才補勾」：
+#   08:00 起，全園區熱房間 ≥ 10% 或 4F 熱房間 ≥ 20%，連續兩次（約 10 分鐘）成立 → 補勾，當天就照排程開到下班，不中途停機。
+#   房間溫度資料讀不到超過 30 分鐘（08:30 後）→ 照舊補勾（寧可開，不讓房間悶）。
+#   只是「不自動補勾」，絕不取消人員自己勾的排程、絕不停機。有活動（ac_events.txt）照舊提前開。
+#   4 月起恢復原本的舒適原則。停用：C:\BMS_Export\winter_gate_off.txt。
+$WG_MONTHS = @(1, 2, 3); $WG_FROM = '08:00'; $WG_HOT = 0.10; $WG_HOT4F = 0.20; $WG_CONFIRM = 2; $WG_NODATA_MIN = 30
+$script:wgDay = ''; $script:wgOk = $false; $script:wgN = 0; $script:wgDataAt = [datetime]::MinValue; $script:wgLogged = ''
+function Winter-Gate($now, $need) {
+  # 回傳 $true = 可以補勾；$false = 先不補勾
+  if ($WG_MONTHS -notcontains $now.Month) { return $true }
+  if (Test-Path (Join-Path $Out 'winter_gate_off.txt')) { return $true }
+  if ($need.why -ne '上班日') { return $true }          # 有活動 → 照舊
+  $day = $now.ToString('yyyy-MM-dd')
+  if ($script:wgDay -ne $day) { $script:wgDay = $day; $script:wgOk = $false; $script:wgN = 0; $script:wgDataAt = $now }
+  if ($script:wgOk) { return $true }
+  $nm = $now.Hour * 60 + $now.Minute
+  if ($nm -lt (Hm-Min $WG_FROM)) { return $false }
+  $h = $null; $h4 = $null
+  if ($script:fcu -and $null -ne $script:fcu.hot) {
+    $h = [double]$script:fcu.hot; $script:wgDataAt = $now
+    if ($script:fcu.floors -and $script:fcu.floors.Contains('4F')) { $h4 = [double]$script:fcu.floors['4F'].hot }
+  }
+  $why = ''
+  if ($null -ne $h -and ($h -ge $WG_HOT -or ($null -ne $h4 -and $h4 -ge $WG_HOT4F))) { $script:wgN++ } else { $script:wgN = 0 }
+  if ($script:wgN -ge $WG_CONFIRM) { $why = "熱房間 $([math]::Round(100*$h))%、4F $(if ($null -ne $h4) { [math]::Round(100*$h4) } else { '?' })%" }
+  elseif ($nm -ge (Hm-Min $WG_FROM) + 30 -and ($now - $script:wgDataAt).TotalMinutes -ge $WG_NODATA_MIN) { $why = "房間溫度讀不到 $WG_NODATA_MIN 分鐘，照舊開" }
+  if ($why) {
+    $script:wgOk = $true
+    "$($now.ToString('s')) WINTER_GATE open: $why live=$Live" | Out-File (Join-Path $Out 'mag_auto.log') -Append -Encoding utf8
+    return $true
+  }
+  if ($script:wgLogged -ne $day) { $script:wgLogged = $day; "$($now.ToString('s')) WINTER_GATE hold: 1–3 月等房間熱了才補勾（熱 $h、4F $h4）" | Out-File (Join-Path $Out 'mag_auto.log') -Append -Encoding utf8 }
+  return $false
+}
 function Chu2-Guard($now) {
   if (($now - $script:chu2At).TotalSeconds -lt 300) { return }
   $script:chu2At = $now
@@ -622,6 +657,7 @@ function Chu2-Guard($now) {
   $need = Chu2-Need $now; if (-not $need) { return }
   $nm = $now.Hour * 60 + $now.Minute
   if ($nm -lt $need.on - 30 -or $nm -ge $need.off) { return }
+  if (-not (Winter-Gate $now $need)) { return }
   $dn = $(if ($now.DayOfWeek -eq 'Sunday') { 7 } else { [int]$now.DayOfWeek }); $dd = '{0:00}' -f $dn
   $tags = [string[]]@("CHU2_SCH_$($dd)_StartHH", "CHU2_SCH_$($dd)_StartMM", "CHU2_SCH_$($dd)_StopHH", "CHU2_SCH_$($dd)_StopMM", "CHU2_SCH_$($dd)SCHEn")
   $v = [CticDdeW]::Read($tags); if ($null -eq $v) { return }
