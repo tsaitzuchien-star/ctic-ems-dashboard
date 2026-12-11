@@ -30,7 +30,7 @@
     </div>
 </header>
 <main id="app" class="grid grid-cols-1 gap-6">
-    <div class="text-center text-slate-500 py-16"><i class="fa-solid fa-spinner fa-spin text-4xl mb-4 block"></i>用水資料載入中...</div>
+    <div class="text-center text-slate-400 py-16"><i class="fa-solid fa-spinner fa-spin text-4xl mb-4 block"></i>用水資料載入中...</div>
 </main>
 <script>
 const URL_ = window.WATER_URL || "https://raw.githubusercontent.com/tsaitzuchien-star/Smart-Energy-Dashboard/ems-live/water.json";
@@ -112,7 +112,7 @@ function render() {
 
     <div class="glass-card p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h3 class="text-lg font-bold text-white"><i class="fa-solid fa-chart-column mr-2 text-cyan-400"></i>每日用水量</h3>
+            <h2 class="text-lg font-bold text-white"><i class="fa-solid fa-chart-column mr-2 text-cyan-400"></i>每日用水量</h2>
             <div class="flex gap-1">${[30, 90, 400].map(n => `<button class="rng ${range === n ? "on" : ""}" onclick="range=${n};render()">${n === 400 ? "全部" : n + " 天"}</button>`).join("")}</div>
         </div>
         <p class="text-xs text-slate-400 mb-3">日用量＝隔天 00 時指針 − 當天 00 時指針。藍＝上班日、灰＝假日；橘線＝近 7 天平均。受水池一次補約 21–22 度，所以單日會在 ~22 與 ~44 之間跳，看 7 天平均比較準。</p>
@@ -121,19 +121,19 @@ function render() {
 
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <div class="glass-card p-5">
-            <h3 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-moon mr-2 text-indigo-300"></i>夜間 00–06 時用水（水塔上游漏水指標）</h3>
+            <h2 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-moon mr-2 text-indigo-300"></i>夜間 00–06 時用水（水塔上游漏水指標）</h2>
             <p class="text-xs text-slate-400 mb-3">綠＝0–1 度；橘＝≥2 度；紅＝每一段指針都在走（不是一次補水）。連續 3 晚紅色才告警。</p>
             <div class="h-64"><canvas id="cNight"></canvas></div>
         </div>
         <div class="glass-card p-5">
-            <h3 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-calendar-week mr-2 text-sky-300"></i>每週用水（週一至週日）</h3>
+            <h2 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-calendar-week mr-2 text-sky-300"></i>每週用水（週一至週日）</h2>
             <p class="text-xs text-slate-400 mb-3">虛線＝7 天基線 ${fmt(wb)} 度；黃線＝+30% 注意、紅線＝+60% 告警。</p>
             <div class="h-64"><canvas id="cWeek"></canvas></div>
         </div>
     </div>
 
     <div class="glass-card p-5">
-        <h3 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-scale-balanced mr-2 text-amber-300"></i>同期比較（台水帳單月）</h3>
+        <h2 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-scale-balanced mr-2 text-amber-300"></i>同期比較（台水帳單月）</h2>
         <p class="text-xs text-slate-400 mb-3">帳單月＝用水月＋1（11 月帳單＝10 月用水）。來源：${W.bills_src ? `${W.bills_src.name}（雲端版 ${W.bills_src.modified}）` : "能源資訊統計比較表（讀不到）"}；
             對外數字以總表 02「四、用水」為準。智慧水表 2026-01 才申裝，逐日去年同期要到 2027 年才有。</p>
         <div class="h-64"><canvas id="cBill"></canvas></div>
@@ -141,25 +141,25 @@ function render() {
     </div>
 
     <div class="glass-card p-5">
-        <h3 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-table mr-2 text-cyan-300"></i>逐日指針明細（最近 45 天）</h3>
+        <h2 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-table mr-2 text-cyan-300"></i>逐日指針明細（最近 45 天）</h2>
         <div class="overflow-x-auto">${dayTable()}</div>
     </div>
 
     <div class="glass-card p-5 border border-cyan-500/30">
-        <h3 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-ruler mr-2 text-cyan-300"></i>這個解析度能判什麼、不能判什麼</h3>
+        <h2 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-ruler mr-2 text-cyan-300"></i>這個解析度能判什麼、不能判什麼</h2>
         <ul class="list-disc pl-5 space-y-1.5 text-sm text-slate-300">${(W.resolution || []).map(t => `<li>${t}</li>`).join("")}</ul>
         <h4 class="font-bold text-white mt-4 mb-2 text-sm">告警規則</h4>
         <ul class="list-disc pl-5 space-y-1 text-sm text-slate-300">${Object.values(W.rules || {}).map(t => `<li>${t}</li>`).join("")}</ul>
-        <p class="text-xs text-slate-500 mt-3">基線（不含最近 7 天）：上班日中位數 ${fmt(B.work)} 度（${B.n_work} 天）、假日中位數 ${fmt(B.off)} 度（${B.n_off} 天）、7 天合計 ${fmt(B.week)} 度（${B.n_week} 個）。
+        <p class="text-xs text-slate-400 mt-3">基線（不含最近 7 天）：上班日中位數 ${fmt(B.work)} 度（${B.n_work} 天）、假日中位數 ${fmt(B.off)} 度（${B.n_off} 天）、7 天合計 ${fmt(B.week)} 度（${B.n_week} 個）。
             新告警推 LINE「中創能管」並記錄到 GitHub（LINE 月額度用完時仍會留 GitHub 紀錄）。</p>
     </div>
-    <p class="text-xs text-slate-500 text-center">數據截至 ${W.data_until || "—"}・資料：台水水表e管家（監控電腦每天 08:10、14:10 抓取）・水表時刻：${(W.hours || []).map(h => String(h).padStart(2, "0") + " 時").join("、")}</p>`;
+    <p class="text-xs text-slate-400 text-center">數據截至 ${W.data_until || "—"}・資料：台水水表e管家（監控電腦每天 08:10、14:10 抓取）・水表時刻：${(W.hours || []).map(h => String(h).padStart(2, "0") + " 時").join("、")}</p>`;
     draw();
 }
 
 function billTable() {
     const b = W.bills || {}, ys = Object.keys(b).sort();
-    if (!ys.length) return `<p class="text-slate-500 text-sm">讀不到帳單資料。</p>`;
+    if (!ys.length) return `<p class="text-slate-400 text-sm">讀不到帳單資料。</p>`;
     const [y0, y1] = [ys[ys.length - 2], ys[ys.length - 1]];
     const a = b[y0] || [], c = b[y1] || [];
     let s0 = 0, s1 = 0;
