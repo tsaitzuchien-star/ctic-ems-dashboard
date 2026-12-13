@@ -70,6 +70,10 @@ $HIST_SETS = @{   # 點位組 → 只讀匯出的 InTouch 點位（都已勾「�
              'SG_CHU2_Item30041', 'SG_CHU2_Item30043', 'SG_CHU2_Item30049', 'SG_CHU2_Item30051',
              'SG_CHU2_Item40035', 'SG_CHU2_Item40001', 'SG_CHU2_Item46310',
              'SGB1DC51_Sys_T09', 'SGB1DC51_Sys_T12', 'SGB1DC51_Sys_T09_offset', 'SGB1DC51_Sys_T12_offset', 'CHSYS_FLOW_NOW')
+  # 2026-12-13 數位孿生（Cliff 執行）：儲冰主機 BCU-1 與冰桶。是否有勾「記錄歷史」未逐一確認，沒記錄的點位匯出會是空欄。
+  'BCU'  = @('SGB1DC51_BCU_ST', 'SGB1DC51_BCU_Run', 'CH2_SH_ACMP_B_BCU1_KW', 'F0_B1P2_ACMP_B_BCU1_KWH',
+             'SGB1DC51_Sys_IB_Limit01', 'SGB1DC51_Sys_IB_Limit02', 'SGB1DC51_Sys_T01', 'SGB1DC51_Sys_T02',
+             'SGB1DC51_Sys_T17', 'SGB1DC51_Sys_T18')
 }
 $HistScript = Join-Path $Out 'hist_export.ps1'
 function Event-Line($c) { return "$($c.date) $($c.from)-$($c.to) $(@($c.zones | ForEach-Object { "$_" }) -join ' ')" }
