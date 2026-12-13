@@ -1,11 +1,11 @@
 {
-  "id": "2026-12-09-k32-pr103-ctwb-live",
+  "id": "2026-12-13-twin-pr107-hist-bcu",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-09T07:13:04+08:00",
-  "expires": "2026-12-09T15:13:00+08:00",
-  "note": "PR #103 水塔濕球設定規則正式寫入（CT_WB_LIVE=true，只寫 CT1/2/3_PID_SP，下限 24 °C）；Cliff 2026-12-09 07:13「執行」",
-  "sha": "d256d41def97738b163795d488f4a1c4d6c28b09",
+  "approved_at": "2026-12-13T23:39:36+08:00",
+  "expires": "2026-12-14T07:39:00+08:00",
+  "note": "PR #107 指令信箱歷史匯出白名單加入 BCU 點位組（只讀）；Cliff 2026-12-13 23:39 決策卡「合併並更新程式」",
+  "sha": "1854a28e0b150b84c0229b8b898d8c73aabf2235",
   "files": [
-    { "pc": "ac", "file": "tools/mag_auto.ps1" }
+    { "pc": "ac", "file": "tools/sched_cmd.ps1" }
   ]
 }
