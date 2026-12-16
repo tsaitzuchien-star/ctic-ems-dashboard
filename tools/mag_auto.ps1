@@ -530,6 +530,9 @@ function Oa-Sp-Guard($now) {
 # 記錄：C:\BMS_Export\ct_wb_yyyy-MM-dd.csv。停用：C:\BMS_Export\ct_wb_off.txt。
 $CT_WB_LIVE = $true    # 2026-12-09 Cliff 第二次「執行」：DRY RUN（12/7–12/8）核對通過，正式寫入
 $CT_WB_CEIL = @{ 1 = 35.0; 2 = 30.0; 3 = 27.0 }; $CT_WB_FLOOR = 24.0; $CT_WB_ADD = 3.5
+# 2026-12-16 Cliff「執行」：三台錯開（一主兩備）。CT3 照濕球目標，CT2 +1 °C、CT1 +2 °C（下限也一起加）。
+#   原因：三台同一個設定 24.4 °C → 冬天低負載三台同步開停，12/15 每台啟動 43 次。錯開後低負載只有 CT3 跑，負載大時 CT2、CT1 依序加入。
+$CT_WB_OFFSET = @{ 1 = 2.0; 2 = 1.0; 3 = 0.0 }
 $CT_WB_STEP = 1.0; $CT_WB_STEP_S = 900; $CT_WB_DB = 0.5; $CT_WB_STALE_MIN = 30; $CT_WB_HOLD_S = 3600
 $script:ctAt = [datetime]::MinValue; $script:ctSp = @{}; $script:ctLast = @{}; $script:ctWrote = @{}; $script:ctManual = @{}
 $script:ctSens = @{ MAU = @('', 0); PAH = @('', 0) }; $script:ctR1 = $false
@@ -566,7 +569,7 @@ function Ct-Wb-Guard($now) {
     if ($CT_WB_LIVE -and $script:ctWrote.ContainsKey($k) -and $null -ne $actual -and [math]::Abs($actual - $script:ctWrote[$k]) -gt 0.05) {
       $script:ctManual[$k] = $now; $script:ctSp[$k] = [math]::Round($actual, 1); $script:ctWrote.Remove($k); $acts += "CT$k 人員改成 $actual，讓手 60 分鐘" }
     if ($script:ctManual.ContainsKey($k) -and ($now - $script:ctManual[$k]).TotalSeconds -lt $CT_WB_HOLD_S) { $would[$k] = $script:ctSp[$k]; continue }
-    $tgt = $(if ($act) { [math]::Min($CT_WB_CEIL[$k], [math]::Max($CT_WB_FLOOR, $wb + $CT_WB_ADD)) } elseif ($null -eq $wb) { $CT_WB_CEIL[$k] } else { $script:ctSp[$k] })
+    $tgt = $(if ($act) { [math]::Min($CT_WB_CEIL[$k], [math]::Max($CT_WB_FLOOR + $CT_WB_OFFSET[$k], $wb + $CT_WB_ADD + $CT_WB_OFFSET[$k])) } elseif ($null -eq $wb) { $CT_WB_CEIL[$k] } else { $script:ctSp[$k] })
     $sp = $script:ctSp[$k]
     $due = (-not $script:ctLast.ContainsKey($k)) -or (($now - $script:ctLast[$k]).TotalSeconds -ge $CT_WB_STEP_S)
     if ([math]::Abs($tgt - $sp) -ge $CT_WB_DB -and $due) {
