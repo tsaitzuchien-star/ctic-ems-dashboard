@@ -1,11 +1,11 @@
 {
-  "id": "2026-12-13-twin-pr107-hist-bcu",
+  "id": "2026-12-16-k32-pr109-ct-stagger",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-13T23:39:36+08:00",
-  "expires": "2026-12-14T07:39:00+08:00",
-  "note": "PR #107 指令信箱歷史匯出白名單加入 BCU 點位組（只讀）；Cliff 2026-12-13 23:39 決策卡「合併並更新程式」",
-  "sha": "1854a28e0b150b84c0229b8b898d8c73aabf2235",
+  "approved_at": "2026-12-16T09:18:14+08:00",
+  "expires": "2026-12-16T17:18:00+08:00",
+  "note": "PR #109 冷卻水塔三台設定錯開（CT3 主、CT2 +1、CT1 +2 °C）；Cliff 2026-12-16 09:18「執行」",
+  "sha": "9bce85762f56208ea15ba445b9daf4301ebdcefb",
   "files": [
-    { "pc": "ac", "file": "tools/sched_cmd.ps1" }
+    { "pc": "ac", "file": "tools/mag_auto.ps1" }
   ]
 }
