@@ -1,0 +1,16 @@
+{
+  "_說明": "中興新村 3D 聚落地圖的團隊清單。每個團隊一筆：name 名稱、address 地址或巷弄、category 類別、description 介紹、lat/lon 座標（WGS84 十進位度）、url 選填（https）。coord_note 用來標示座標是否已確認。",
+  "updated": "2026-12-14",
+  "teams": [
+    {
+      "name": "中台灣創新園區（中創）",
+      "address": "南投縣南投市中興新村",
+      "category": "園區",
+      "description": "工研院中創服務部所在園區。之後會連到數位孿生的用電資料。",
+      "lat": 23.936537,
+      "lon": 120.697917,
+      "coord_note": "座標取自用電預測系統的天氣查詢點，尚未在地圖上核對建物位置。",
+      "color": "#f59e0b"
+    }
+  ]
+}
