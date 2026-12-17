@@ -442,6 +442,7 @@ $cap = $null                 # 需量保護上限（null = 沒有在限制）
 $lastWrite = $null
 $lastDStep = [datetime]::MinValue; $lastCStep = [datetime]::MinValue; $lastBoost = [datetime]::MinValue; $lastTight = [datetime]::MinValue; $lastEco = [datetime]::MinValue; $afterSet = $false; $evtOn = $false; $evtText = ''; $evtHot = $null
 $clearSince = $null; $lostSince = $null; $manualUntil = [datetime]::MinValue
+$limDay = ''               # 上班日已經重新寫入並啟用上限的日期
 $fcu = $null; $fcuAt = [datetime]::MinValue
 $lastAction = ''; $lastActionAt = ''
 
@@ -596,7 +597,10 @@ function Ct-Wb-Guard($now) {
 # 從需要時段開始前 30 分鐘到結束，每 5 分鐘讀當天的 CHU2_SCH 排程：沒勾 → 勾上；時間沒涵蓋 → 只加長、不縮短。
 # 已經過了開機時間才補 → 開機時間設成 2 分鐘後（InTouch 在開機那一分鐘才觸發）。外氣低於門檻沒開是規則，不在這裡處理。
 # 只寫 CHU2_SCH 當天的 5 個點，不碰 *_Run。停用：C:\BMS_Export\chu2_guard_off.txt。每天最多補 3 次。
-$WORK_ON = '07:30'; $WORK_OFF = '18:00'
+# 夏月（5/16–10/15）上班日只補到 16:00：16:00–22:00 是尖峰（契約 452 kW），程序規定磁浮停機、由融冰供應。
+#   2026 夏月有 26 個上班日磁浮在尖峰還在運轉，6/5 16:30 超約。活動登記在夏月上班日也只算到 16:00。
+#   仍然「只加長、不縮短」：人員自己把排程勾到 16:00 以後，程式不會去改，也不會停機。
+$WORK_ON = '07:30'; $WORK_OFF = '18:00'; $WORK_OFF_SUMMER = '16:00'
 $script:chu2At = [datetime]::MinValue; $script:chu2Day = ''; $script:chu2N = 0
 function Hm-Min($s) { $a = "$s".Split(':'); return [int]$a[0] * 60 + [int]$a[1] }
 function Min-Hm($m) { return '{0:00}:{1:00}' -f [math]::Floor($m / 60), ($m % 60) }
@@ -604,7 +608,9 @@ function Chu2-Need($t) {
   $d = $t.ToString('yyyy-MM-dd'); $on = $null; $off = $null; $why = @()
   $hol = Join-Path $Out 'holidays.txt'
   $isHol = (Test-Path $hol) -and (@(Get-Content $hol | ForEach-Object { ($_ -replace '#.*$', '').Trim() }) -contains $d)
-  if ($t.DayOfWeek -ne 'Saturday' -and $t.DayOfWeek -ne 'Sunday' -and -not $isHol) { $on = Hm-Min $WORK_ON; $off = Hm-Min $WORK_OFF; $why += '上班日' }
+  $workday = ($t.DayOfWeek -ne 'Saturday' -and $t.DayOfWeek -ne 'Sunday' -and -not $isHol)
+  $peakDay = ($workday -and (Is-Summer $t))
+  if ($workday) { $on = Hm-Min $WORK_ON; $off = Hm-Min $(if ($peakDay) { $WORK_OFF_SUMMER } else { $WORK_OFF }); $why += $(if ($peakDay) { '夏月上班日' } else { '上班日' }) }
   if (Test-Path $EventFile) {
     foreach ($line in (Get-Content $EventFile -Encoding UTF8)) {
       $l = ($line -replace '#.*$', '').Trim(); $p = @($l -split '\s+')
@@ -614,6 +620,7 @@ function Chu2-Need($t) {
     }
   }
   if ($null -eq $on) { return $null }
+  if ($peakDay -and $off -gt (Hm-Min $WORK_OFF_SUMMER)) { $off = Hm-Min $WORK_OFF_SUMMER; $why += '尖峰 16:00 後由融冰供應' }
   return [pscustomobject]@{ on = $on; off = $off; why = ($why -join '、') }
 }
 # 冬季開機門檻（2026-12-10 Cliff 選「折衷」：明年空調度數要比今年少 3%）
@@ -753,6 +760,11 @@ function Step {
     if ($null -eq $ratio -or $ratio -ge $BOOST_OFF) { $script:lastTight = $now }
     $tight = ($null -eq $ratio -or $ratio -ge $BOOST_OFF -or ($now - $lastTight).TotalSeconds -lt $BOOST_UP_S -or ($ratio -ge $BOOST_ON -and $base -le $BASE_LO + 0.5))
     $hmNow = $now.ToString('HH:mm')
+    # 上班日每天第一次運轉要把上限重新寫入並啟用（2026-12-17）：InTouch 只在「啟用時間」那一分鐘套用上限，隔天不會自動延續。
+    #   實測 12/7–12/16 沒有寫入的日子，上限顯示 30%，壓縮機有 30.1% 的時間超過（最高 56%）；11/9–11/30 每天有寫入只有 0.1%。
+    #   主機每天 06:30 重開機後 $afterSet 會遺失，所以改用日期判斷。週末維持原樣不動。
+    $dayKey = $now.ToString('yyyy-MM-dd')
+    $dailyDue = ($script:limDay -ne $dayKey -and $now.DayOfWeek -ne 'Saturday' -and $now.DayOfWeek -ne 'Sunday')
     $ev = Event-Now $now; $script:evtText = $ev.text; $script:evtHot = $null
     if ($ev.panels.Count) {
       # 場地租借活動：活動區熱房間決定上限（至少 70%），不套 18:00 固定 40% 與週末 30%
@@ -780,9 +792,10 @@ function Step {
       if (-not $afterSet -or [math]::Abs($base - $AFTER_LIMIT) -ge 0.5) {
         $script:base = $AFTER_LIMIT; $script:afterSet = $true; $note = ($note + ' after-hours').Trim()
       }
-    } elseif ($afterSet) {
+    } elseif ($afterSet -or $dailyDue) {
       # 隔天開機：回到平時上限
-      $script:afterSet = $false
+      $script:afterSet = $false; $script:limDay = $dayKey
+      if ($dailyDue) { $note = ($note + ' daily-activate').Trim() }
       $script:base = $(if ($eco) { Eco-Floor $now } elseif ($now.DayOfWeek -eq 'Saturday' -or $now.DayOfWeek -eq 'Sunday') { 30 } else { $BASE_LO }); $script:lastEco = $now; $note = ($note + ' after-hours-end').Trim()   # 週末照慣例 30%
     }
     if ($hmNow -ge $AFTER_START -or $note -match 'after-hours-end') { }
@@ -856,7 +869,7 @@ function Step {
   # ---- 負載上限：只在需量降載／回升時改 ----
   $want = $(if ($null -ne $cap) { [math]::Min($base, $cap) } else { $base })
   $want = [math]::Max($MIN, [math]::Min($MAX, $want))
-  if ([math]::Abs($want - $cur) -ge 0.5 -and ($note -match 'demand|boost|eco|after-hours')) {
+  if (([math]::Abs($want - $cur) -ge 0.5 -and ($note -match 'demand|boost|eco|after-hours')) -or ($note -match 'daily-activate' -and $note -notmatch 'demand')) {
     $why = $(if ($note -match 'demand-derate') { '需量降載' } elseif ($note -match 'boost-on') { '需量有餘裕且熱房間多，上限放到 100%' } elseif ($note -match 'boost-off') { '需量接近契約或讀不到，上限退回 90%' } elseif ($note -match 'after-hours-end') { '開機，回到時段上限（週末 30%）' } elseif ($note -match 'after-hours') { '18:00 後加班空調，上限固定 40%' } elseif ($note -match 'eco-up') { '節電：時段基準或熱房間，上限調高' } elseif ($note -match 'eco-down') { '節電：熱房間少或時段基準降低，上限調低' } else { '需量回升' })
     $a2 = Write-Limit $want $why
     $action = ($action + ' ' + $a2).Trim()
