@@ -19,6 +19,10 @@ $WARM_SET = 28.0; $RESTORE_SET = 25.0; $RESTORE_FROM = '07:00'; $RESTORE_UNTIL =
 # 深夜補關（Cliff 2026-11-17 06:34）：22:00 前維持「重開只調 28°C」；22:00 以後每 2 小時（22:00、00:00、02:00、04:00）
 # 把仍在運轉、又不在名單／活動／警衛室／公共區時段的送風機再關一次（含重開過的），以防最後離開的人沒關。
 $SWEEP_AT = @('22:00', '00:00', '02:00', '04:00')
+# 關了風扇還在轉（Cliff 2026-12-22 06:47）：12/9 B443、12/15 B223／B319 寫 _Run=0 讀回成功，但 _Fan_高／中／低 整晚仍是 1。
+# 下班時段每次巡檢，對今晚關過、_Run 已是 0 的送風機再讀風扇狀態；還在轉就再送一次關機（每晚每台最多 2 次），
+# 還是在轉就記 fan_stuck 並寫進狀態檔 fan_stuck，由監控電腦 line_push.py 推播一次，請同仁到現場確認。
+$FAN_RETRY_MAX = 2
 $mode = $(if ($Live) { 'LIVE' } else { 'DRY' })
 $now = Get-Date
 $mtx = New-Object System.Threading.Mutex($false, 'Global\CTIC_Fcu_Guard')
@@ -126,7 +130,7 @@ function Event-Now($t) {
   }
   [pscustomobject]@{ panels = @($pan | Select-Object -Unique); text = ($txt -join '；') }
 }
-$status = [ordered]@{ time = $now.ToString('yyyy-MM-dd HH:mm:ss'); mode = $mode; event = ''; units = 0; running = 0; setT_fix = 0; after_off = 0; warm28 = 0; restored = 0; sweep = ''; after_rule = ''; note = ''; actions = @() }
+$status = [ordered]@{ time = $now.ToString('yyyy-MM-dd HH:mm:ss'); mode = $mode; event = ''; units = 0; running = 0; setT_fix = 0; after_off = 0; warm28 = 0; restored = 0; fan_reclose = 0; fan_night = ''; fan_stuck = @(); sweep = ''; after_rule = ''; note = ''; actions = @() }
 function Save-Status { $status | ConvertTo-Json -Depth 4 | Out-File (Join-Path $Out 'fcu_guard_status.json') -Encoding utf8 }
 if (Test-Path (Join-Path $Out 'fcu_guard_off.txt')) { $status.note = 'off-switch'; Save-Status; exit 0 }
 
@@ -192,13 +196,14 @@ function Allowed($u) {
 $stf = Join-Path $Out 'fcu_guard_state.json'
 $night = $(if ($hm -lt $AFTER_END) { $now.AddDays(-1) } else { $now }).ToString('yyyy-MM-dd')
 $state = $null; if (Test-Path $stf) { try { $state = Get-Content $stf -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $state = $null } }
-$offSet = @{}; $raised = @{}
+$offSet = @{}; $raised = @{}; $fanTry = @{}
 if ($state) {
   foreach ($x in @($state.off)) { if ($x) { $offSet[$x] = 1 } }
+  if ($state.fan) { foreach ($pr in $state.fan.PSObject.Properties) { $fanTry[$pr.Name] = [int]$pr.Value } }
   if ($state.raised) { foreach ($pr in $state.raised.PSObject.Properties) { $raised[$pr.Name] = $pr.Value } }
 }
 $stNight = $(if ($state) { "$($state.night)" } else { '' })
-if ($stNight -ne $night) { $offSet = @{} }   # 新的一晚：關機名單重來（調高名單留到白天還原）
+if ($stNight -ne $night) { $offSet = @{}; $fanTry = @{} }   # 新的一晚：關機名單重來（調高名單留到白天還原）
 $lastSweep = $(if ($state -and $stNight -eq $night) { "$($state.sweep)" } else { '' })
 $sweepSlot = $null
 if ($after -and ($hm -ge '22:00' -or $hm -lt $AFTER_END)) {
@@ -210,13 +215,14 @@ if ($after -and ($hm -ge '22:00' -or $hm -lt $AFTER_END)) {
 $doSweep = [bool]$sweepSlot -and ($lastSweep -ne "$night $sweepSlot")
 if ($doSweep) { $lastSweep = "$night $sweepSlot" }
 $status.sweep = $(if ($doSweep) { "補關 $sweepSlot" } else { '' })
-function Save-State { if ($Live) { [ordered]@{ night = $night; off = @($offSet.Keys); raised = $raised; sweep = $lastSweep } | ConvertTo-Json -Depth 3 | Out-File $stf -Encoding utf8 } }
+function Save-State { if ($Live) { [ordered]@{ night = $night; off = @($offSet.Keys); raised = $raised; sweep = $lastSweep; fan = $fanTry } | ConvertTo-Json -Depth 3 | Out-File $stf -Encoding utf8 } }
 
 $logf = Join-Path $Out ('fcu_guard_{0:yyyy-MM-dd}.csv' -f $now)
 if (-not (Test-Path $logf)) { 'time,mode,unit,rooms,action,before,ok' | Out-File $logf -Encoding utf8 }
-$writes = 0; $acts = @()
+$writes = 0; $acts = @(); $runOf = @{}; $justOff = @{}
 for ($i = 0; $i -lt $units.Count; $i++) {
   $u = $units[$i]; $run = Num $v[2*$i]; $st = Num $v[2*$i+1]
+  $runOf[$u] = $run
   if ($null -eq $run -or $run -lt 0.5) { continue }
   $status.running++
   $act = $null; $tag = $null; $val = $null; $before = $null
@@ -234,11 +240,50 @@ for ($i = 0; $i -lt $units.Count; $i++) {
   if ($writes -ge $MAX_WRITES) { $status.note = "max-writes $MAX_WRITES"; break }
   $ok = ''
   if ($Live) { $ok = [CticDdeW]::Poke($tag, $val); $writes++; Start-Sleep -Milliseconds 300 }
+  if ($act -eq 'off' -or $act -eq 'sweep_off') { $justOff[$u] = 1 }
   if ($act -eq 'off' -or $act -eq 'sweep_off') { $status.after_off++ } elseif ($act -eq 'warm28') { $status.warm28++ } else { $status.setT_fix++ }
   $rm = Rooms $u
   "$($now.ToString('yyyy-MM-dd HH:mm:ss')),$mode,$u,$rm,$act,$before,$ok" | Out-File $logf -Append -Encoding utf8
   $acts += "$u [$rm] $act ($before)"
 }
+# 關了風扇還在轉：今晚關過、這一輪沒剛關、_Run 讀到 0、現在也不在名單內的送風機，讀風扇高／中／低
+if ($after) {
+  $chk = @($offSet.Keys | Where-Object { -not $justOff.ContainsKey($_) -and $runOf.ContainsKey($_) -and $null -ne $runOf[$_] -and $runOf[$_] -lt 0.5 -and -not (Allowed $_) })
+  if ($chk.Count) {
+    $ft = [string[]]@(foreach ($u in $chk) { "$($u)_Fan_High"; "$($u)_Fan_Middle"; "$($u)_Fan_Low" })
+    $fv = New-Object string[] $ft.Count; $fanOk = $true
+    for ($k = 0; $k -lt $ft.Count; $k += 60) {
+      $n = [math]::Min(60, $ft.Count - $k)
+      $part = [CticDdeW]::Read([string[]]$ft[$k..($k + $n - 1)], [uint32]1500, 30000)
+      if ($null -eq $part) { $fanOk = $false; $status.note = ("$($status.note) fan-read-fail").Trim(); break }
+      for ($j = 0; $j -lt $n; $j++) { $fv[$k + $j] = $part[$j] }
+      Start-Sleep -Milliseconds 1000
+    }
+    if ($fanOk) {
+      for ($i = 0; $i -lt $chk.Count; $i++) {
+        $u = $chk[$i]; $hi = Num $fv[3*$i]; $md = Num $fv[3*$i+1]; $lo = Num $fv[3*$i+2]
+        $spin = ($hi -ge 0.5) -or ($md -ge 0.5) -or ($lo -ge 0.5)
+        if (-not $spin) { if ($fanTry.ContainsKey($u)) { $fanTry.Remove($u) }; continue }   # 已經停了
+        $n0 = $(if ($fanTry.ContainsKey($u)) { $fanTry[$u] } else { 0 })
+        $rm = Rooms $u; $before = "Run=0 Fan H/M/L=$hi/$md/$lo"
+        if ($n0 -lt $FAN_RETRY_MAX) {
+          if ($writes -ge $MAX_WRITES) { $status.note = "max-writes $MAX_WRITES"; break }
+          $ok = ''
+          if ($Live) { $ok = [CticDdeW]::Poke("$($u)_Run", '0'); $writes++; Start-Sleep -Milliseconds 300 }
+          $fanTry[$u] = $n0 + 1; $status.fan_reclose++
+          "$($now.ToString('yyyy-MM-dd HH:mm:ss')),$mode,$u,$rm,reclose_fan,$before,$ok" | Out-File $logf -Append -Encoding utf8
+          $acts += "$u [$rm] reclose_fan ($before)"
+        } elseif ($n0 -eq $FAN_RETRY_MAX) {
+          $fanTry[$u] = $FAN_RETRY_MAX + 1   # 只記一次
+          "$($now.ToString('yyyy-MM-dd HH:mm:ss')),$mode,$u,$rm,fan_stuck,$before," | Out-File $logf -Append -Encoding utf8
+          $acts += "$u [$rm] fan_stuck ($before)"
+        }
+      }
+    }
+  }
+}
+$status.fan_night = $night
+$status.fan_stuck = @(foreach ($u in @($fanTry.Keys)) { if ($fanTry[$u] -gt $FAN_RETRY_MAX) { $r = Rooms $u; $(if ($r) { "$u [$r]" } else { $u }) } })
 # 白天（07:00–18:00）把昨晚調到 28°C 的送風機調回 25°C（不管有沒有開機）
 if ($raised.Count -and -not $wkend -and $hm -ge $RESTORE_FROM -and $hm -lt $RESTORE_UNTIL) {   # 週末白天不還原（不然 28°C 和 25°C 會來回調）
   foreach ($u in @($raised.Keys)) {
