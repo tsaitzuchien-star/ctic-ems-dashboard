@@ -168,7 +168,10 @@ WD = "一二三四五六日"
 SCHED_NAMES = {"ice": "製冰", "melt": "融冰", "chu2": "磁浮"}
 START_LATE_MIN = 10             # 磁浮排程開機時間過了幾分鐘還沒運轉就檢查（2026-11-10）
 START_WARM_MIN = 15             # 鎖定後外氣回升到門檻以上、持續幾分鐘仍沒開才警報
-CMD_RESULT = r"\\10.10.2.4\AC_Export\sched_cmd_result.json"   # 空調監控主機 sched_cmd.ps1（指令信箱）的執行結果
+CMD_RESULT = r"\\10.10.2.4\AC_Export\sched_cmd_result.json"
+# 送風機巡檢 fcu_guard.ps1 的狀態（2026-12-22）：fan_stuck = 下班關機後風扇狀態仍在轉、重送 2 次也沒停的送風機
+FCU_GUARD_STATUS = r"\\10.10.2.4\AC_Export\fcu_guard_status.json"
+FAN_CHECK_S = 60   # 空調監控主機 sched_cmd.ps1（指令信箱）的執行結果
 # 程式更新信箱 update_cmd.ps1 的結果（2026-11-08）：本機（監控電腦）與空調監控主機各一份。state 鍵 → 檔案
 RESULT_FILES = {"cmd_seen": CMD_RESULT,
                 "upd_seen_bms": r"C:\BMS_Export\update_cmd_result.json",
@@ -300,6 +303,7 @@ class Notifier:
             with open(GH_TOKEN_FILE, encoding="utf-8") as f:
                 self.gh_token = f.read().strip() or None
         self.feed, self.feed_at, self.feed_busy, self.feed_done = [], dt.datetime.min, False, None
+        self.fan_at = dt.datetime.min
 
     @property
     def enabled(self):
@@ -635,6 +639,34 @@ class Notifier:
         elif locked:
             st.pop("warm_since", None)
 
+    def _fan_guard(self, now):
+        """下班關機後送風機風扇還在轉（2026-12-22）：fcu_guard 已重送關機 2 次仍沒停 → 每晚每台推播一次，請現場確認。"""
+        if (now - self.fan_at).total_seconds() < FAN_CHECK_S:
+            return
+        self.fan_at = now
+        try:
+            with open(FCU_GUARD_STATUS, encoding="utf-8-sig") as f:
+                g = json.load(f)
+        except (OSError, ValueError):
+            return
+        if g.get("mode") != "LIVE":
+            return
+        stuck = [x for x in (g.get("fan_stuck") or []) if x]
+        night = g.get("fan_night") or ""
+        st = self.state.setdefault("fan", {})
+        if st.get("night") != night:
+            st.clear()
+            st["night"] = night
+        sent = st.setdefault("sent", [])
+        new = [x for x in stuck if x not in sent]
+        if not new:
+            return
+        sent.extend(new)
+        self._save()
+        self._push("⚠️ 下班關機後送風機風扇還在轉\n" + "\n".join(new) +
+                   "\n已送關機 3 次，主機回報已關，但風扇高／中／低狀態仍是運轉。"
+                   "請同仁到現場確認是真的沒停，還是溫控器狀態點卡住。")
+
     def _sched_guard(self, now, ac):
         """排程被修改 → 推播新舊值與檢查結果；每天 21:30 檢查今晚／明天的排程，有問題才推播。"""
         sched = ac.get("sched")
@@ -732,6 +764,7 @@ class Notifier:
                 self._sched_guard(now, ac)
                 self._start_guard(now, ac)
             self._cmd_result(now)
+            self._fan_guard(now)
             self._summary(now, snap, ems, mag)
             self._flush_feed(now)
             if (now - self.saved_at).total_seconds() >= 300:
