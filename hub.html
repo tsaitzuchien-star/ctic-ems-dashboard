@@ -76,7 +76,7 @@
 <script>
 // ===== 判斷目前是雲端（GitHub Pages）還是監控電腦本機版（local_live.py :8088）=====
 const LOCAL = ["localhost", "127.0.0.1", "10.10.2.20"].includes(location.hostname) || location.port === "8088";
-const CLOUD = "https://tsaitzuchien-star.github.io/ctic-ems-dashboard/";
+const CLOUD = "https://tsaitzuchien-star.github.io/ctic-energy/";
 const LOCAL_BASE = location.hostname === "localhost" || location.hostname === "127.0.0.1" ? "http://localhost:8088/" : "http://10.10.2.20:8088/";
 const RAW = "https://raw.githubusercontent.com/tsaitzuchien-star/Smart-Energy-Dashboard/";
 document.getElementById("where").textContent = LOCAL ? "目前開的是：監控電腦本機版" : "目前開的是：雲端版（GitHub Pages）";
