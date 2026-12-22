@@ -533,7 +533,8 @@ $CT_WB_LIVE = $true    # 2026-12-09 Cliff 第二次「執行」：DRY RUN（12/7
 $CT_WB_CEIL = @{ 1 = 35.0; 2 = 30.0; 3 = 27.0 }; $CT_WB_FLOOR = 24.0; $CT_WB_ADD = 3.5
 # 2026-12-16 Cliff「執行」：三台錯開（一主兩備）。CT3 照濕球目標，CT2 +1 °C、CT1 +2 °C（下限也一起加）。
 #   原因：三台同一個設定 24.4 °C → 冬天低負載三台同步開停，12/15 每台啟動 43 次。錯開後低負載只有 CT3 跑，負載大時 CT2、CT1 依序加入。
-$CT_WB_OFFSET = @{ 1 = 2.0; 2 = 1.0; 3 = 0.0 }
+# 2026-12-22 Cliff「水塔執行」：再拉開為 CT2 +2 °C、CT1 +3 °C。12/16 當天 CT2 只比 CT3 高 0.6 °C，仍啟動 38 次。
+$CT_WB_OFFSET = @{ 1 = 3.0; 2 = 2.0; 3 = 0.0 }
 $CT_WB_STEP = 1.0; $CT_WB_STEP_S = 900; $CT_WB_DB = 0.5; $CT_WB_STALE_MIN = 30; $CT_WB_HOLD_S = 3600
 $script:ctAt = [datetime]::MinValue; $script:ctSp = @{}; $script:ctLast = @{}; $script:ctWrote = @{}; $script:ctManual = @{}
 $script:ctSens = @{ MAU = @('', 0); PAH = @('', 0) }; $script:ctR1 = $false
@@ -894,7 +895,7 @@ function Step {
   $want = $(if ($null -ne $cap) { [math]::Min($base, $cap) } else { $base })
   $want = [math]::Max($MIN, [math]::Min($MAX, $want))
   if (([math]::Abs($want - $cur) -ge 0.5 -and ($note -match 'demand|boost|eco|after-hours')) -or ($note -match 'daily-activate' -and $note -notmatch 'demand')) {
-    $why = $(if ($note -match 'demand-derate') { '需量降載' } elseif ($note -match 'boost-on') { '需量有餘裕且熱房間多，上限放到 100%' } elseif ($note -match 'boost-off') { '需量接近契約或讀不到，上限退回 90%' } elseif ($note -match 'after-hours-end') { '開機，回到時段上限（週末 30%）' } elseif ($note -match 'after-hours') { '18:00 後加班空調，上限固定 40%' } elseif ($note -match 'eco-up') { '節電：時段基準或熱房間，上限調高' } elseif ($note -match 'eco-down') { '節電：熱房間少或時段基準降低，上限調低' } else { '需量回升' })
+    $why = $(if ($note -match 'demand-derate') { '需量降載' } elseif ($note -match 'boost-on') { '需量有餘裕且熱房間多，上限放到 100%' } elseif ($note -match 'boost-off') { '需量接近契約或讀不到，上限退回 90%' } elseif ($note -match 'after-hours-end') { '開機，回到時段上限' } elseif ($note -match 'after-hours') { '18:00 後加班空調，上限固定 40%' } elseif ($note -match 'eco-up') { '節電：時段基準或熱房間，上限調高' } elseif ($note -match 'eco-down') { '節電：熱房間少或時段基準降低，上限調低' } else { '需量回升' })
     $a2 = Write-Limit $want $why
     $action = ($action + ' ' + $a2).Trim()
     $cur = $(if ($Live) { $want } else { $sim })
