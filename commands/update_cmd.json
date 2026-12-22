@@ -1,12 +1,11 @@
 {
-  "id": "2026-12-22-k32-pr111-fan-reclose",
+  "id": "2026-12-22-k32-pr112-winter-untick",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-22T06:47:27+08:00",
-  "expires": "2026-12-22T14:47:00+08:00",
-  "note": "PR #111 下班關機後風扇還在轉就再關一次＋推播（空調主機 fcu_guard.ps1、監控電腦 line_push.py）；Cliff 2026-12-22 06:47「好執行」",
-  "sha": "2f5d98b0fe2f05130c7266b64e5c1da7f9d7ef10",
+  "approved_at": "2026-12-22T09:10:19+08:00",
+  "expires": "2026-12-22T17:10:00+08:00",
+  "note": "PR #112 冬季門檻：平日早上先取消磁浮勾選、房間熱了才勾回（12/23 起試跑）；Cliff 2026-12-22 09:10「執行」",
+  "sha": "7b3d42bad3076a9d336d0cbe1b526cc53a60112b",
   "files": [
-    { "pc": "ac", "file": "tools/fcu_guard.ps1" },
-    { "pc": "bms", "file": "tools/line_push.py" }
+    { "pc": "ac", "file": "tools/mag_auto.ps1" }
   ]
 }
