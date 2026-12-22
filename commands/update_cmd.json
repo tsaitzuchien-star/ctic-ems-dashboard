@@ -1,11 +1,14 @@
 {
-  "id": "2026-12-22-k32-pr112-winter-untick",
+  "id": "2026-12-22-k32-pr113-ct-offset",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-22T09:10:19+08:00",
-  "expires": "2026-12-22T17:10:00+08:00",
-  "note": "PR #112 冬季門檻：平日早上先取消磁浮勾選、房間熱了才勾回（12/23 起試跑）；Cliff 2026-12-22 09:10「執行」",
-  "sha": "7b3d42bad3076a9d336d0cbe1b526cc53a60112b",
+  "approved_at": "2026-12-22T09:51:14+08:00",
+  "expires": "2026-12-22T15:51:14+08:00",
+  "note": "PR #113 冷卻水塔錯開值 CT2 +2／CT1 +3（Cliff 09:50 水塔執行）",
+  "sha": "3422565b7a930ca473067c90ceea46efb8d8344e",
   "files": [
-    { "pc": "ac", "file": "tools/mag_auto.ps1" }
+    {
+      "pc": "ac",
+      "file": "tools/mag_auto.ps1"
+    }
   ]
 }
