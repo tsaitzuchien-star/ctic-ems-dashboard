@@ -4,7 +4,7 @@
 #  2) 加班空調：平日 18:00 以後（到隔天 07:00），運轉中但不在申請名單的送風機 → 關機（_Run=0）。
 #     名單：C:\BMS_Export\afterhours_allow_yyyy-MM-dd.txt（當天，優先）或 afterhours_allow.txt，
 #     一行一個房號（例如 B239）或面板（例如 SG_2F31_P25），可加結束時間（例如 C303 19:00），# 之後是註解。沒有名單檔 → 這條不執行；空檔 = 沒人申請。
-#     房號 ↔ 面板對照：C:\BMS_Export\fcu_rooms.csv。週末（2026-11-14 起）整天都算下班。
+#     房號 ↔ 面板對照：C:\BMS_Export\fcu_rooms.csv。週末（2026-11-14 起）與國定假日（2026-12-31 起）整天都算下班。
 # 永不碰：C:\BMS_Export\fcu_guard_exclude.txt（一行一個標籤開頭）。
 # 預設「試跑」：只記錄會怎麼做。加 -Live 才寫入。停用：放 C:\BMS_Export\fcu_guard_off.txt。
 # 記錄：fcu_guard_yyyy-MM-dd.csv；狀態：fcu_guard_status.json
@@ -167,7 +167,13 @@ for ($k = 0; $k -lt $tags.Count; $k += 60) {
 # 加班名單
 $hm = $now.ToString('HH:mm')
 # 2026-11-14 Cliff：週末也一樣，沒有申請的送風機要關（週六、週日整天都算下班；活動區、警衛室、清潔時段、名單內照常）
-$wkend = ($now.DayOfWeek -eq 'Saturday') -or ($now.DayOfWeek -eq 'Sunday')
+# 2026-12-31 Cliff「假日也關」：平日遇到國定假日比照週末（12/25 白天最多 8 台沒關）。
+# 日期照 116 年政府行政機關辦公日曆表（含補假，全年放假 121 天＝週末 104＋下列 17 天）；每年 12 月要補下一年。
+# 颱風假等臨時停班：在 C:\BMS_Export\holidays.txt 加一行 yyyy-MM-dd（磁浮自動補勾也看同一個檔）。
+$HOLIDAYS = @('2027-01-01', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-03-01', '2027-04-05', '2027-04-06',
+  '2027-04-30', '2027-06-09', '2027-09-15', '2027-09-28', '2027-10-11', '2027-10-25', '2027-12-24', '2027-12-31')
+$holiday = (@($HOLIDAYS) + @(Lines (Join-Path $Out 'holidays.txt'))) -contains $now.ToString('yyyy-MM-dd')
+$wkend = ($now.DayOfWeek -eq 'Saturday') -or ($now.DayOfWeek -eq 'Sunday') -or $holiday
 $after = (-not $NoAfter) -and ($wkend -or $hm -ge $AFTER_START -or $hm -lt $AFTER_END)
 $allow = $null
 if ($after) {
