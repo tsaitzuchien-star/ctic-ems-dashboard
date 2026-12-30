@@ -130,6 +130,8 @@ foreach ($z in @(1..9 | ForEach-Object { 'SG2F11BTU_01_{0:00}' -f $_ }) + @(1..7
   $plantTags.Add("$($z)_Out_Temp"); $plantTags.Add("$($z)_Return_Temp"); $plantTags.Add("$($z)_Flow")
 }
 foreach ($t in 'SG_CHU2_Item30017','SG_CHU2_Item30019','SG_CHU2_Item30007','CHSYS_FLOW_TOT','CHSYS_B1F_BTU11_Heat_Acc','CHSYS_B1F_BTU12_Heat_Acc') { $plantTags.Add($t) }
+# A136／A140 室內溫濕度（2026-12-30，進駐廠商反映 A136 冷氣未開；這兩間不在送風機清單，原本看不到）與 PAH-111 溫度設定。只讀。
+foreach ($t in 'A136_RoomT','A136_RoomRH','A140_RoomT','A140_RoomRH','DDC687_002_A136_AI_T','DDC687_002_A136_AI_H','PAH_111_Set_T') { $plantTags.Add($t) }
 $plantTags = [string[]]$plantTags.ToArray()
 
 # 製冰／融冰／磁浮排程（2026-11-07，防止製冰主機和磁浮同時開造成超約）：只讀。
