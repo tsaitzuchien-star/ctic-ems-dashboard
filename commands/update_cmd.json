@@ -1,14 +1,14 @@
 {
-  "id": "2026-12-22-k32-pr113-ct-offset",
+  "id": "2026-12-30-k32-pr115-a136-read",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-22T09:51:14+08:00",
-  "expires": "2026-12-22T15:51:14+08:00",
-  "note": "PR #113 冷卻水塔錯開值 CT2 +2／CT1 +3（Cliff 09:50 水塔執行）",
-  "sha": "3422565b7a930ca473067c90ceea46efb8d8344e",
+  "approved_at": "2026-12-30T14:53:16+08:00",
+  "expires": "2026-12-30T20:53:16+08:00",
+  "note": "PR #115 空調紀錄加入 A136／A140 溫濕度（只讀；Cliff 14:52 只裝讀取）",
+  "sha": "2d2d46e2baf188ceb05f2883446fcf13d4388500",
   "files": [
     {
       "pc": "ac",
-      "file": "tools/mag_auto.ps1"
+      "file": "tools/ac_logger.ps1"
     }
   ]
 }
