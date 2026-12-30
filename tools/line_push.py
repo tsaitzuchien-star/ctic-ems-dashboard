@@ -11,6 +11,8 @@
    每天 21:30 檢查今晚製冰與明天融冰／磁浮排程，有問題才推播。全部只讀，不會去動任何設備。
 6. 排程指令信箱（sched_cmd.ps1）的執行結果：已執行／被擋下／沒完成，每筆推一次。
 7. 磁浮開機看門狗（2026-11-10）：排程開機 10 分鐘後還沒運轉 → 依現場外氣鎖定判斷是正常還是異常。
+8-1. A136 室溫提醒（2026-12-30，Cliff）：A136 有自己的獨立（直膨式）空調，監控系統沒有它的開關點，
+   平日 08:00–18:00 室溫連續 10 分鐘 ≥26°C → 每天推播一次，請同仁到現場開；不會去動磁浮或任何設備。
 為了守住免費方案每月 200 則（則數 × 好友人數），每天最多推 MAX_PER_DAY 則（摘要不受限）。
 8. 紀錄寫回 GitHub（2026-11-21，LINE 額度用完後 Cliff 選的做法）：同資料夾有 github_token.txt 時，
    所有通知與指令／程式更新的執行結果，每 2 分鐘最多一次批次送到 Smart-Energy-Dashboard 的 ems_feed 工作流程，
@@ -39,6 +41,7 @@ GH_TOKEN_FILE = os.path.join(HERE, "github_token.txt")   # 只開 Smart-Energy-D
 FEED_URL = ("https://api.github.com/repos/tsaitzuchien-star/Smart-Energy-Dashboard"
             "/actions/workflows/ems_feed.yml/dispatches")
 FEED_EVERY_S = 120             # 最多每 2 分鐘送一批
+A136_TAG, A136_WARM_C, A136_HOLD_S = "DDC687_002_A136_AI_T", 26.0, 600   # A136 室溫提醒（只讀）
 FEED_MAX_CHARS = 60000         # workflow_dispatch 單一輸入上限 65535 字
 FEED_QUEUE_MAX = 300
 FEED_FALLBACK_TRIES = 3
@@ -667,6 +670,31 @@ class Notifier:
                    "\n已送關機 3 次，主機回報已關，但風扇高／中／低狀態仍是運轉。"
                    "請同仁到現場確認是真的沒停，還是溫控器狀態點卡住。")
 
+    def _a136_guard(self, now, ac):
+        """A136 室溫連續 10 分鐘 ≥26°C（平日 08:00–18:00）→ 每天推播一次，請同仁到現場開獨立空調。"""
+        st = self.state.setdefault("a136", {})
+        try:
+            age = (now - dt.datetime.strptime(ac.get("time", ""), "%Y-%m-%d %H:%M:%S")).total_seconds()
+            t = float((ac.get("plant") or {}).get(A136_TAG))
+        except (TypeError, ValueError):
+            st.pop("since", None)
+            return
+        ok = (ac.get("viewer_ok") and age <= 180 and now.weekday() < 5
+              and "08:00" <= now.strftime("%H:%M") < "18:00" and A136_WARM_C <= t < 45)
+        if not ok:
+            st.pop("since", None)
+            return
+        since = st.setdefault("since", now.isoformat(timespec="seconds"))
+        if (now - dt.datetime.fromisoformat(since)).total_seconds() < A136_HOLD_S:
+            return
+        day = now.date().isoformat()
+        if st.get("sent") == day:
+            return
+        st["sent"] = day
+        self._save()
+        self._push(f"🌡️ A136（環電）室溫 {t:.1f}°C，已連續 {A136_HOLD_S // 60} 分鐘達 {A136_WARM_C:.0f}°C 以上\n"
+                   "這間是獨立空調，無法遠端開，請同仁到現場開啟。", force=True)
+
     def _sched_guard(self, now, ac):
         """排程被修改 → 推播新舊值與檢查結果；每天 21:30 檢查今晚／明天的排程，有問題才推播。"""
         sched = ac.get("sched")
@@ -763,6 +791,7 @@ class Notifier:
                 self._ice_guard(now, ac, snap if live_ok else None)
                 self._sched_guard(now, ac)
                 self._start_guard(now, ac)
+                self._a136_guard(now, ac)
             self._cmd_result(now)
             self._fan_guard(now)
             self._summary(now, snap, ems, mag)
