@@ -1,14 +1,14 @@
 {
-  "id": "2026-12-30-k32-pr115-a136-read",
+  "id": "2026-12-30-k32-pr116-a136-alert",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-30T14:53:16+08:00",
-  "expires": "2026-12-30T20:53:16+08:00",
-  "note": "PR #115 空調紀錄加入 A136／A140 溫濕度（只讀；Cliff 14:52 只裝讀取）",
-  "sha": "2d2d46e2baf188ceb05f2883446fcf13d4388500",
+  "approved_at": "2026-12-30T22:00:21+08:00",
+  "expires": "2026-12-31T06:00:21+08:00",
+  "note": "PR #116 A136 室溫達 26°C 時 LINE 提醒（只讀；Cliff 22:00 執行）",
+  "sha": "dcca4977ec27a0ad23ea3190b163b0fa75de68d5",
   "files": [
     {
-      "pc": "ac",
-      "file": "tools/ac_logger.ps1"
+      "pc": "bms",
+      "file": "tools/line_push.py"
     }
   ]
 }
