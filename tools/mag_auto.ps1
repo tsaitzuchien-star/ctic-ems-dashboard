@@ -605,10 +605,14 @@ $WORK_ON = '07:30'; $WORK_OFF = '18:00'; $WORK_OFF_SUMMER = '16:00'
 $script:chu2At = [datetime]::MinValue; $script:chu2Day = ''; $script:chu2N = 0
 function Hm-Min($s) { $a = "$s".Split(':'); return [int]$a[0] * 60 + [int]$a[1] }
 function Min-Hm($m) { return '{0:00}:{1:00}' -f [math]::Floor($m / 60), ($m % 60) }
+# 國定假日不算上班日（2026-12-31）：12/25 房間沒開送風機、熱房間讀不到，08:30 後被當成「讀不到資料」自動補勾，磁浮空轉約 36 分鐘、19 度。
+# 清單與 fcu_guard.ps1 相同（116 年辦公日曆表，含補假），每年 12 月要補下一年；臨時停班加在 holidays.txt。假日有登記活動（ac_events.txt）照舊會開。
+$HOLIDAYS = @('2027-01-01', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-03-01', '2027-04-05', '2027-04-06',
+  '2027-04-30', '2027-06-09', '2027-09-15', '2027-09-28', '2027-10-11', '2027-10-25', '2027-12-24', '2027-12-31')
 function Chu2-Need($t) {
   $d = $t.ToString('yyyy-MM-dd'); $on = $null; $off = $null; $why = @()
   $hol = Join-Path $Out 'holidays.txt'
-  $isHol = (Test-Path $hol) -and (@(Get-Content $hol | ForEach-Object { ($_ -replace '#.*$', '').Trim() }) -contains $d)
+  $isHol = ($HOLIDAYS -contains $d) -or ((Test-Path $hol) -and (@(Get-Content $hol | ForEach-Object { ($_ -replace '#.*$', '').Trim() }) -contains $d))
   $workday = ($t.DayOfWeek -ne 'Saturday' -and $t.DayOfWeek -ne 'Sunday' -and -not $isHol)
   $peakDay = ($workday -and (Is-Summer $t))
   if ($workday) { $on = Hm-Min $WORK_ON; $off = Hm-Min $(if ($peakDay) { $WORK_OFF_SUMMER } else { $WORK_OFF }); $why += $(if ($peakDay) { '夏月上班日' } else { '上班日' }) }
