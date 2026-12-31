@@ -1,10 +1,10 @@
 {
-  "id": "2026-12-31-k32-pr118-magauto-holiday",
+  "id": "2026-12-31-k32-pr119-gate-stop18",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-31T15:05:18+08:00",
-  "expires": "2026-12-31T23:05:18+08:00",
-  "note": "PR #118 國定假日不自動補勾磁浮（Cliff 15:05 執行）",
-  "sha": "f15b23faa300dd9491104dc49779e6bb60beed18",
+  "approved_at": "2026-12-31T21:58:46+08:00",
+  "expires": "2027-01-01T05:58:46+08:00",
+  "note": "PR #119 冬季補勾當天磁浮只開到 18:00、不再重複改寫排程（Cliff 21:58 要）",
+  "sha": "327c97b91792fb53e78da631a5f6ef04418de125",
   "files": [
     {
       "pc": "ac",
