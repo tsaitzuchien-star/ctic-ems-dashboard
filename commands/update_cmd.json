@@ -1,14 +1,14 @@
 {
-  "id": "2026-12-31-k32-pr117-holiday-off",
+  "id": "2026-12-31-k32-pr118-magauto-holiday",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-31T06:32:11+08:00",
-  "expires": "2026-12-31T14:32:11+08:00",
-  "note": "PR #117 國定假日比照週末關送風機（Cliff 06:32 假日也關）",
-  "sha": "dcda184cd10c2501baf0d5789d04a840e2107e16",
+  "approved_at": "2026-12-31T15:05:18+08:00",
+  "expires": "2026-12-31T23:05:18+08:00",
+  "note": "PR #118 國定假日不自動補勾磁浮（Cliff 15:05 執行）",
+  "sha": "f15b23faa300dd9491104dc49779e6bb60beed18",
   "files": [
     {
       "pc": "ac",
-      "file": "tools/fcu_guard.ps1"
+      "file": "tools/mag_auto.ps1"
     }
   ]
 }
