@@ -702,9 +702,12 @@ function Chu2-Guard($now) {
   $v = [CticDdeW]::Read($tags); if ($null -eq $v) { return }
   $n = @(); foreach ($x in $v) { $y = 0.0; if (-not [double]::TryParse("$x", [Globalization.NumberStyles]::Float, $inv, [ref]$y)) { return }; $n += [int][math]::Round($y) }
   $curOn = $n[0] * 60 + $n[1]; $curOff = $n[2] * 60 + $n[3]; $en = $n[4]
-  $okNow = ($en -eq 1 -and $curOn -le $need.on -and $curOff -ge $need.off)
+  # 已過開機時間才補勾的那天（例如 15:34），開始時間晚於 07:30 是正常的，不要每 5 分鐘再改寫一次（2026-12-31 改寫了 3 次）
+  $okNow = ($en -eq 1 -and $curOn -le [math]::Max($need.on, $nm) -and $curOff -ge $need.off)
   if ($okNow) { return }
   $newOn = $(if ($en -eq 1) { [math]::Min($curOn, $need.on) } else { $need.on }); $newOff = $(if ($en -eq 1) { [math]::Max($curOff, $need.off) } else { [math]::Max($need.off, $curOff) })
+  # 冬季門檻補勾的當天只開到下班 18:00：12/31 排程到 19:00，18:20 起送風機全關，磁浮還空轉啟停
+  if ($en -ne 1 -and $need.why -eq '上班日' -and (Wg-Active $now) -and -not (Test-Path (Join-Path $Out 'winter_gate_off.txt'))) { $newOff = $need.off }
   if ($nm -ge $newOn) { $newOn = $nm + 2 }          # 已過開機時間：設 2 分鐘後讓 InTouch 觸發
   if ($newOff -le $newOn) { return }
   $script:chu2N++
