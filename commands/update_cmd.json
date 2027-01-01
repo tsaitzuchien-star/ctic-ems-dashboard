@@ -1,14 +1,22 @@
 {
-  "id": "2026-12-31-k32-pr119-gate-stop18",
+  "id": "2027-01-02-k32-pr120-yoy-card",
   "requested_by": "Cliff Tsai",
-  "approved_at": "2026-12-31T21:58:46+08:00",
-  "expires": "2027-01-01T05:58:46+08:00",
-  "note": "PR #119 冬季補勾當天磁浮只開到 18:00、不再重複改寫排程（Cliff 21:58 要）",
-  "sha": "327c97b91792fb53e78da631a5f6ef04418de125",
+  "approved_at": "2027-01-02T00:46:30+08:00",
+  "expires": "2027-01-02T08:46:30+08:00",
+  "note": "PR #120 網站新增今年比去年同期用電（Cliff 00:46 儀表板開始要顯示）",
+  "sha": "8ed46701ab9e02c5f4852d178fcdca90bd23a492",
   "files": [
     {
-      "pc": "ac",
-      "file": "tools/mag_auto.ps1"
+      "pc": "bms",
+      "file": "tools/ems_calc.py"
+    },
+    {
+      "pc": "bms",
+      "file": "index.html"
+    },
+    {
+      "pc": "bms",
+      "file": "tools/local_live.py"
     }
   ]
 }
