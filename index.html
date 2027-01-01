@@ -477,6 +477,10 @@
                 <div id="rt-c3" class="glass-card p-5 border-l-4 border-l-emerald-400"><p class="text-slate-400 text-sm">距契約容量</p><p class="text-3xl font-bold text-white font-mono"><span id="rt-margin">—</span><span class="text-sm font-normal text-slate-400 ml-1">kW</span></p><p class="text-xs mt-1" id="rt-margin-sub"></p></div>
                 <div class="glass-card p-5 border-l-4 border-l-amber-400"><p class="text-slate-400 text-sm">今日最高 15 分鐘需量</p><p class="text-3xl font-bold text-white font-mono"><span id="rt-peak">—</span><span class="text-sm font-normal text-slate-400 ml-1">kW</span></p><p class="text-xs text-slate-400 mt-1" id="rt-peak-sub"></p></div>
             </div>
+            <div id="rt-yoy" class="col-span-full glass-card p-5 border-l-4 border-l-emerald-400"><h3 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-scale-balanced mr-2 text-emerald-400"></i>今年比去年同期用電</h3>
+                <p class="text-xs text-slate-400 mb-3" id="rt-yoy-sub"></p>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6" id="rt-yoy-body"></div>
+                <p class="text-xs text-slate-500 mt-3" id="rt-yoy-note"></p></div>
             <div class="col-span-full glass-card p-5"><h3 class="text-lg font-bold text-white mb-1"><i class="fa-solid fa-wave-square mr-2 text-blue-400"></i>最近 2 小時瞬時負載</h3>
                 <p class="text-xs text-slate-400 mb-3">紅色虛線：目前時段契約上限；橘色虛線：90%</p><div class="h-64"><canvas id="rtTrend"></canvas></div></div>
             <div id="rt-magctl" class="col-span-full glass-card p-5 border-l-4 border-l-sky-400"><h3 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-sliders mr-2 text-sky-400"></i>磁浮自動控制（出水溫度與負載上限）</h3>
@@ -495,7 +499,7 @@
                 <div class="glass-card p-5 border-l-4 border-l-emerald-400"><h3 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-leaf mr-2 text-emerald-400"></i>今日節電成效</h3>
                     <div id="rt-sav" class="text-sm"></div>
                     <p class="text-xs text-slate-500 mt-3" id="rt-sav-note"></p></div>
-                <div class="glass-card p-5 border-l-4 border-l-amber-400"><h3 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-bullseye mr-2 text-amber-400"></i>年度節電目標（帳單月）<span id="rt-tgt-pct" class="text-amber-300 ml-1"></span></h3>
+                <div id="rt-tgt-card" class="glass-card p-5 border-l-4 border-l-amber-400"><h3 class="text-lg font-bold text-white mb-3"><i class="fa-solid fa-bullseye mr-2 text-amber-400"></i>年度節電目標（帳單月）<span id="rt-tgt-pct" class="text-amber-300 ml-1"></span></h3>
                     <div id="rt-tgt" class="text-sm"></div>
                     <p class="text-xs text-slate-500 mt-3" id="rt-tgt-note"></p></div>
             </div>
@@ -1007,6 +1011,23 @@
             return `<div class="py-2 border-b border-slate-700/50"><div class="flex justify-between"><span class="text-slate-300">${label}</span><span class="font-mono ${c}">${x.saved >= 0 ? '省 ' : '多用 '}${fmt(Math.abs(x.saved), 0)} kWh（${pctOk ? fmt(Math.abs(x.pct), 1) + '%' : '—'}）</span></div>
                 <div class="text-xs text-slate-400 font-mono">今天到 ${x.upto}：${fmt(x.kwh, 0)} kWh・過去同時段平均 ${fmt(x.base, 0)} kWh・全天平均 ${fmt(x.base_day, 0)}</div></div>`;
         }
+        // 今年到昨天 vs 去年同日期（2027-01-02）：空調三盤與園區總表，原始度數
+        function updateYoy(y) {
+            const box = document.getElementById('rt-yoy'); if (!box) return;
+            if (!y || !y.ytd) { rtSet('rt-yoy-sub', ''); rtSet('rt-yoy-body', '<span class="text-slate-400 text-sm">目前沒有可比較的資料</span>'); rtSet('rt-yoy-note', ''); return; }
+            const md = s => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`, Y = y.ytd;
+            const word = p => p.diff <= 0 ? '少用' : '多用', col = p => p.diff <= 0 ? 'text-emerald-400' : 'text-red-400';
+            const pct = p => p.pct == null ? '—' : (p.pct > 0 ? '+' : p.pct < 0 ? '−' : '') + fmt(Math.abs(p.pct), 1) + '%';
+            const row = (l, v) => `<div class="flex justify-between gap-3 py-1 border-b border-slate-700/50 text-sm"><span class="text-slate-300">${l}</span><span class="font-mono text-white text-right">${v}</span></div>`;
+            const block = (name, key, extra) => { const p = Y[key], m = y.month && y.month[key];
+                if (!p) return `<div><p class="text-slate-300 text-sm">${name}</p><p class="text-amber-300 text-sm mt-1">電表讀值不連續，暫時不能比較</p></div>`;
+                return `<div><p class="text-slate-300 text-sm">${name}</p>
+                    <p class="text-3xl font-bold font-mono ${col(p)}">${word(p)} ${fmt(Math.abs(p.diff), 0)}<span class="text-sm font-normal ml-1">度（${pct(p)}）</span></p>
+                    <div class="mt-2">${row('今年', fmt(p.kwh, 0) + ' 度')}${row('去年同期', fmt(p.prev, 0) + ' 度')}${m ? row('本月到昨天', `<span class="${col(m)}">${word(m)} ${fmt(Math.abs(m.diff), 0)} 度（${pct(m)}）</span>`) : ''}${extra}</div></div>`; };
+            rtSet('rt-yoy-sub', `${md(Y.from)}–${md(y.to)}，共 ${Y.days} 天（上班日：今年 ${Y.work} 天，去年同期 ${Y.work_prev} 天）・每天更新到前一天`);
+            rtSet('rt-yoy-body', block('空調（冰水主機房三盤）', 'ac', row(`全年目標 ${pct({ pct: y.target_pct })}`, `${fmt(y.ac_cap, 0)} 度以下`)) + block('園區用電（台電電表，不含太陽能自用）', 'main', row('去年全年', fmt(y.main_prev_year, 0) + ' 度')));
+            rtSet('rt-yoy-note', `${y.frozen ? '<span class="block text-amber-300 mb-1">⚠️ 空調電表昨天整天沒有跳動，可能凍結，空調數字先不要引用。</span>' : ''}${Y.days < 28 ? '<span class="block text-amber-300 mb-1">累積還不到 4 週，百分比會跳動，先不要當成節電成果。</span>' : ''}原始度數直接比，沒有做天氣和上班日天數校正。空調＝ACMP-A、ACMP-B、EACMP-1 三盤（冰水主機、滷水主機、部分水泵，以及機房 24 小時用電），不含各樓層送風機與其他空調盤；去年全年 ${fmt(y.ac_prev_year, 0)} 度。`);
+        }
         function updateSavings(d) {
             const now = new Date(), m = rt && rt.mag, a = (rt && rt.ac) || {}, g = d.fcu_guard, s = d.savings, t = d.target;
             rtSet('rt-ecofloor', ecoFloor(now));
@@ -1035,6 +1056,8 @@
                     : `<span class="block mt-1">今天外氣平均 ${fmt(w.oat_c, 1)}°C，在基準日範圍內（平均 ${fmt(w.base_c, 1)}°C），比較較可信。</span>`;
                 rtSet('rt-sav-note', `比較基準：自動控制前手動操作的 ${s.base_days} 個${s.day_type === 'weekday' ? '平日' : '假日'}（10/16–11/05）同時段平均。未做天氣修正，天涼時省電會被高估、天熱時會被低估。${wx}`);
             }
+            { const tc = document.getElementById('rt-tgt-card'); if (tc) { tc.style.display = t ? '' : 'none'; tc.parentElement.classList.toggle('lg:grid-cols-3', !!t); tc.parentElement.classList.toggle('lg:grid-cols-2', !t); } }
+            updateYoy(d.yoy);
             if (!t) { rtSet('rt-tgt', '<span class="text-slate-400">沒有目標設定（data/target.json）</span>'); rtSet('rt-tgt-note', ''); }
             else {
                 rtSet('rt-tgt-pct', `${t.target_pct}%`);

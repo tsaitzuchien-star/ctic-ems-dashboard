@@ -433,6 +433,10 @@ class Circuits:
             data["fcu_guard"] = read_guard()
         except Exception as e:
             log(f"節電成效計算失敗：{type(e).__name__}: {e}")
+        try:                                   # 今年 vs 去年同期（2027-01-02）
+            data["yoy"] = ems_calc.yoy(rows, now, self._month_first(now))
+        except Exception as e:
+            log(f"去年同期比較計算失敗：{type(e).__name__}: {e}")
         # 房間卡片：kW 用最近 15 分鐘滾動（今天最後一列換成即時讀值，前一列換成約 15 分鐘前的讀值）
         room_rows = rows
         if self.live:
